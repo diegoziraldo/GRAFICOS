@@ -8,7 +8,7 @@ import ImportMenu from './components/ImportMenu.vue'
 
 const { load, trades, cauciones, loading, source, sourceLabel, portfoliosError, portfolioOptions, unassigned } = useDesk()
 onMounted(load)
-const NAV = [['/', 'Panel general', 'home', 'Panel'], ['/operaciones', 'Operaciones', 'swap', 'Ops.'], ['/activos', 'Activos', 'bars', 'Activos'], ['/cauciones', 'Cauciones', 'coin', 'Cauc.'], ['/estadisticas', 'Estadísticas', 'pie', 'Métricas'], ['/calendario', 'Calendario', 'cal', 'Calend.'], ['/comparar', 'Comparar períodos', 'cmp', 'Comparar']]
+const NAV = [['/', 'Panel general', 'home', 'Panel'], ['/posiciones', 'Posiciones abiertas', 'wallet', 'Posic.'], ['/operaciones', 'Operaciones', 'swap', 'Ops.'], ['/activos', 'Activos', 'bars', 'Activos'], ['/cauciones', 'Cauciones', 'coin', 'Cauc.'], ['/estadisticas', 'Estadísticas', 'pie', 'Métricas'], ['/calendario', 'Calendario', 'cal', 'Calend.'], ['/comparar', 'Comparar períodos', 'cmp', 'Comparar']]
 </script>
 
 <template>

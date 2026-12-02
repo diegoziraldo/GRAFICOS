@@ -228,3 +228,61 @@ describe('cauciones', () => {
     const only = importFiles([{ name: 'c.csv', text: cau }]); expect(only.trades).toEqual([]); expect(only.cauciones).toHaveLength(1)
   })
 })
+
+import { valueRow, valuePositions, positionTotals, consolidateByTicker } from '../src/domain/positions.js'
+import { parsePanel, parseDolarApi, parseData912Ccl, validCcl } from '../src/api/quotes.js'
+describe('posiciones abiertas en USD', () => {
+  // 10 u. a $100 con $10 de comisión, CCL de compra 1000  =>  invertido $1.010 = US$1,01
+  const open = buildLedger([buy('2025-01-02', 'PX', 10, 100, { fee: 10, ccl: 1000 })]).open[0]
+  it('costo en USD con el CCL de cada compra; valor y rendimiento con precio y CCL de hoy', () => {
+    expect(open.invested).toBeCloseTo(1010); expect(open.investedUSD).toBeCloseTo(1.01)
+    const r = valueRow(open, 150, 1200, '2025-02-01')
+    expect(r.valueARS).toBe(1500); expect(r.valueUSD).toBeCloseTo(1.25)
+    expect(r.pnlUSD).toBeCloseTo(0.24); expect(r.pctUSD).toBeCloseTo(0.24 / 1.01, 6)
+    expect(r.pnlARS).toBeCloseTo(490); expect(r.pctARS).toBeCloseTo(490 / 1010, 6)
+    expect(r.cclBuy).toBeCloseTo(1000); expect(r.daysOpen).toBe(30)
+  })
+  it('el dólar sube: rinde más en pesos que en dólares (mismo precio en USD, sin ganancia real)', () => {
+    const r = valueRow({ ...open, invested: 1000, investedUSD: 1 }, 120, 1200, '2025-02-01') // precio en ARS y CCL +20%
+    expect(r.pctARS).toBeCloseTo(0.2); expect(r.pctUSD).toBeCloseTo(0, 6)
+  })
+  it('sin precio, sin CCL de hoy o sin CCL de compra: queda null, no se estima', () => {
+    expect(valueRow(open, null, 1200, '2025-02-01')).toMatchObject({ valueARS: null, valueUSD: null, pnlUSD: null, pctUSD: null, hasUSD: false })
+    const noCcl = valueRow(open, 150, null, '2025-02-01'); expect(noCcl.pctARS).toBeCloseTo(0.485, 2); expect(noCcl.pnlUSD).toBeNull()
+    const noBuy = valueRow({ ...open, investedUSD: null }, 150, 1200, '2025-02-01'); expect(noBuy.pctARS).not.toBeNull(); expect(noBuy.pctUSD).toBeNull(); expect(noBuy.cclBuy).toBeNull()
+  })
+  it('consolida por activo entre carteras (y propaga la falta de CCL)', () => {
+    const ts = [buy('2025-01-02', 'Q', 10, 100, { ccl: 1000, portfolioId: 1 }), buy('2025-01-09', 'Q', 10, 120, { ccl: 1100, portfolioId: 2 })]
+    const [c] = consolidateByTicker(buildLedger(ts).open)
+    expect(c.qty).toBe(20); expect(c.invested).toBeCloseTo(2200); expect(c.investedUSD).toBeCloseTo(1 + 120 * 10 / 1100, 6)
+    expect(c.avgCost).toBeCloseTo(110); expect(c.portfolioIds).toEqual([1, 2]); expect(c.openDate).toBe('2025-01-02')
+    const [n] = consolidateByTicker(buildLedger([...ts.slice(0, 1), buy('2025-01-09', 'Q', 1, 120, { portfolioId: 2 })]).open)
+    expect(n.investedUSD).toBeNull()
+  })
+  it('totales USD solo con posiciones completas; pesos con todas las que tienen precio', () => {
+    const o = buildLedger([buy('2025-01-02', 'A', 10, 100, { ccl: 1000 }), buy('2025-01-02', 'B', 10, 200, { ccl: 1000 }), buy('2025-01-02', 'C', 10, 50)]).open
+    const prices = { A: { price: 120 }, B: { price: 150 }, C: { price: 60 } }
+    const rows = valuePositions(o, (t) => prices[t], 1000, '2025-01-12')
+    const t = positionTotals(rows, 1000)
+    expect(t.usdOk).toBe(2); expect(t.noBuyCcl).toEqual(['C']); expect(t.priced).toBe(3)
+    expect(t.investedUSD).toBeCloseTo(3); expect(t.valueUSD).toBeCloseTo(2.7); expect(t.pnlUSD).toBeCloseTo(-0.3); expect(t.pctUSD).toBeCloseTo(-0.1, 6)
+    expect(t.best.ticker).toBe('A'); expect(t.worst.ticker).toBe('B')
+    expect(rows.find((r) => r.ticker === 'C').weight).toBeCloseTo(0.6 / 3.3, 6) // tiene valor actual aunque no costo en USD
+    expect(rows.filter((r) => r.weight != null).reduce((a, r) => a + r.weight, 0)).toBeCloseTo(1)
+    expect(positionTotals([], 1000)).toMatchObject({ count: 0, usdOk: 0, pctUSD: null, best: null })
+  })
+})
+describe('lectores de cotizaciones (formas supuestas, con validación)', () => {
+  it('panel de precios: tolera nombres de campo y descarta valores inválidos', () => {
+    const m = parsePanel([{ symbol: 'aapl', c: 21500.5 }, { ticker: 'KO', last: '18.250,0' }, { symbol: 'X', c: 0 }, { symbol: 'Y', c: 'abc' }, {}, null])
+    expect(m.get('AAPL')).toBe(21500.5); expect(m.has('X')).toBe(false); expect(m.has('Y')).toBe(false)
+    expect(parsePanel({ data: [{ symbol: 'Z', price: 5 }] }).get('Z')).toBe(5); expect(parsePanel('error').size).toBe(0); expect(parsePanel(null).size).toBe(0)
+  })
+  it('CCL: toma la venta de DolarAPI y rechaza valores absurdos', () => {
+    expect(parseDolarApi({ compra: 1480, venta: 1490, fechaActualizacion: '2026-11-13T15:00:00Z' })).toEqual({ value: 1490, ts: '2026-11-13T15:00:00Z' })
+    expect(parseDolarApi({ compra: 1480 }).value).toBe(1480)
+    expect(parseDolarApi({ venta: 5 })).toBeNull(); expect(parseDolarApi({})).toBeNull(); expect(parseDolarApi(null)).toBeNull()
+    expect(parseData912Ccl([{ mark: 1495.2 }]).value).toBe(1495.2); expect(parseData912Ccl([])).toBeNull()
+    expect(validCcl(99)).toBeNull(); expect(validCcl(1500)).toBe(1500)
+  })
+})

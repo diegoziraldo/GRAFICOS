@@ -106,7 +106,7 @@ const matrix = computed(() => {
       <div class="big accent-a"><span>Resultado realizado neto</span><b class="num" :class="tone(m.net)">{{ signedMoney(m.net, cur) }}</b><em class="num" :class="tone(m.returnPct)">{{ pct(m.returnPct) }}</em><small>Ganancias − pérdidas − costos de venta</small></div>
       <div class="big accent-b muted"><span>Resultado no realizado</span><b>No disponible</b><small>El backend no guarda precios de mercado</small></div>
       <div class="big accent-c"><span>{{ cau.count ? 'Resultado total (trading + cauciones)' : 'Resultado total (solo realizado)' }}</span><b class="num" :class="tone(total)">{{ signedMoney(total, cur) }}</b><small v-if="cau.count">Trading {{ signedMoney(m.net, cur) }} + cauciones {{ signedMoney(cau.realized, cur) }}</small><small v-else>Sin duplicar posiciones abiertas</small></div>
-      <div class="big accent-d"><span>Capital en posiciones abiertas</span><b class="num">{{ openCapital == null ? 'Faltan CCL' : money(openCapital, cur) }}</b><small>Valuado a costo, no a mercado</small></div>
+      <div class="big accent-d"><span>Capital en posiciones abiertas</span><b class="num">{{ openCapital == null ? 'Faltan CCL' : money(openCapital, cur) }}</b><small>Valuado a costo, no a mercado</small><router-link class="more" to="/posiciones">Ver rendimiento en USD →</router-link></div>
     </div>
 
     <div class="row-small">

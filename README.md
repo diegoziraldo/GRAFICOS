@@ -46,5 +46,13 @@ Pantalla **Cauciones** (y resumen en el Panel) sobre la tabla `cauciones` de tu 
 - En el Panel, «Resultado total» suma el resultado de trading + intereses cobrados de cauciones, mostrando el desglose.
 - Con el botón *Importar archivo* podés cargar `cauciones.csv` (del backup) junto con `trades.csv` y `portfolios.csv`.
 
+## Posiciones abiertas (rendimiento en USD)
+Pantalla **Posiciones** (por defecto solo CEDEARs; también Acciones AR o Todos; por cartera o consolidado por activo).
+- **Costo en USD**: cada compra con su propio CCL (el cargado en la operación) más comisiones.
+- **Valor en USD** = cantidad × precio de hoy en ARS ÷ CCL de hoy (lo que obtendrías vendiendo hoy y pasando a dólares, sin comisión de venta). Rendimiento = (valor − costo) ÷ costo.
+- Tu base **no guarda cotizaciones**: los precios se piden desde el navegador a data912 (`/live/arg_cedears`, `/live/arg_stocks`, con demora) y el CCL a DolarAPI (con data912 `/live/ccl` de respaldo). Se guardan solo en el navegador (localStorage), nunca en la base. Cualquier precio o el CCL se puede cargar a mano y tiene prioridad sobre el automático.
+- Si falta el precio, el CCL de hoy o el CCL de alguna compra, ese dato queda vacío y se avisa: no se estima. Los totales en USD incluyen solo posiciones completas.
+- Validación: las cantidades y costos promedio que calcula la app desde `trades` coinciden con `portfolio_positions` (26 de 26 posiciones en el backup de prueba).
+
 ## Método de cálculo y límites
 Costo promedio ponderado por (cartera, ticker); comisión de compra suma al costo, comisión de venta resta del resultado; USD con el CCL de cada operación (si falta, no se estima); las ventas se asignan al período por fecha de venta. No hay precios de mercado en la base, así que no se muestran resultado no realizado ni patrimonio a mercado.

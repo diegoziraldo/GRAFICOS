@@ -237,3 +237,16 @@ main { padding: 16px var(--gutter) 40px; max-width: 1680px; margin-inline: auto;
 
 .tag.done { background: #0f3b2e; color: #7bf0c0; } .notes { max-width: 180px; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
 @media (max-width: 420px) { .side nav a { font-size: 9px; } }
+
+/* ===== Posiciones abiertas ===== */
+.quote-bar { display: flex; flex-wrap: wrap; gap: 14px 28px; align-items: flex-start; } .quote-bar label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+.quote-bar .inline { display: flex; gap: 8px; align-items: center; } .quote-status { display: grid; gap: 4px; font-size: 13px; align-content: start; padding-top: 18px; }
+.px-input { width: 112px; text-align: right; padding: 5px 7px; font-variant-numeric: tabular-nums; border: 1px solid var(--line); } .px-input.manual { border-color: var(--warn); } .px-input.auto { border-color: #1f6a52; }
+.px-cell { display: inline-flex; align-items: center; gap: 5px; } .src-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--gain); flex: none; } .src-dot.manual { background: var(--warn); }
+.x-btn { background: transparent; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; width: 22px; height: 22px; line-height: 1; padding: 0; } .x-btn:hover { color: var(--text); border-color: var(--accent); }
+button.small { padding: 4px 8px; font-size: 12px; } .pos-controls { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 14px; }
+.dense tfoot td { border-top: 2px solid var(--line); font-weight: 700; padding-top: 9px; }
+@media (max-width: 860px) { .pos-controls .seg { flex: 1 1 100%; } .pos-controls .seg button { flex: 1; padding: 8px 6px; } .quote-status { padding-top: 0; } }
+
+.how { margin: 0 0 14px; border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; background: var(--panel); font-size: 13px; } .how summary { cursor: pointer; font-weight: 600; color: var(--link); } .how p { margin: 8px 0 2px; color: var(--muted); line-height: 1.5; }
+.kpi-grid.k4 { grid-template-columns: repeat(4, minmax(0, 1fr)); } @media (max-width: 860px) { .kpi-grid.k4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
