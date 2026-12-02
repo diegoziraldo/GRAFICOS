@@ -64,3 +64,7 @@ export function positionTotals(rows, ccl) {
     avgDays: wInv > 0 ? w.reduce((a, r) => a + r.daysOpen * r.invested, 0) / wInv : null, // ponderada por capital
   }
 }
+
+// Búsqueda: acepta varios activos separados por coma, espacio o punto y coma ("aapl, nvda").
+export const parseQuery = (q) => String(q ?? '').toUpperCase().split(/[\s,;]+/).filter(Boolean)
+export const matchesQuery = (ticker, terms) => !terms.length || terms.some((t) => String(ticker).toUpperCase().includes(t))

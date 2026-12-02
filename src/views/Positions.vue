@@ -1,8 +1,8 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useDesk } from '../composables/useDesk.js'
 import { usePrices } from '../composables/usePrices.js'
-import { consolidateByTicker, valuePositions, positionTotals } from '../domain/positions.js'
+import { consolidateByTicker, valuePositions, positionTotals, parseQuery, matchesQuery } from '../domain/positions.js'
 import { iso } from '../domain/periods.js'
 import { money, signedMoney, pct, plainPct, num, qty, date, tone } from '../domain/format.js'
 import { C, baseOptions } from '../components/chartTheme.js'
@@ -16,9 +16,25 @@ const today = iso(new Date())
 const typeSel = ref('CEDEAR')   // CEDEAR | ACCION_AR | all
 const view = ref('position')    // position | ticker
 const sortKey = ref('weight'), dir = ref(-1)
+const query = ref(''), pfSel = ref('all'), searchEl = ref(null)
 
 const countOf = (t) => openPositions.value.filter((p) => p.assetType === t).length
-const base = computed(() => openPositions.value.filter((p) => typeSel.value === 'all' || p.assetType === typeSel.value))
+const typed = computed(() => openPositions.value.filter((p) => typeSel.value === 'all' || p.assetType === typeSel.value))
+// Carteras que tienen posiciones abiertas del instrumento elegido (con cuántas).
+const pfOptions = computed(() => {
+  const c = new Map()
+  for (const p of typed.value) { const k = String(p.portfolioId ?? 'none'); c.set(k, (c.get(k) || 0) + 1) }
+  return [...c].map(([value, n]) => ({ value, n, label: portfolioName(value === 'none' ? null : Number(value)) })).sort((a, b) => a.label.localeCompare(b.label))
+})
+const effPf = computed(() => (pfOptions.value.some((o) => o.value === pfSel.value) ? pfSel.value : 'all'))
+const terms = computed(() => parseQuery(query.value))
+const base = computed(() => typed.value.filter((p) => (effPf.value === 'all' || String(p.portfolioId ?? 'none') === effPf.value) && matchesQuery(p.ticker, terms.value)))
+const filtering = computed(() => terms.value.length > 0 || effPf.value !== 'all')
+const clearFilters = () => { query.value = ''; pfSel.value = 'all' }
+// Atajos: "/" enfoca la búsqueda, Esc la limpia.
+const onKey = (e) => {
+  if (e.key === '/' && !/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName)) { e.preventDefault(); searchEl.value?.focus() }
+}
 const list = computed(() => (view.value === 'ticker' ? consolidateByTicker(base.value) : base.value))
 const cclValue = computed(() => P.ccl.value?.value ?? null)
 const rows = computed(() => valuePositions(list.value, P.priceOf, cclValue.value, today))
@@ -43,12 +59,15 @@ const tickersToQuote = () => [...new Map(openPositions.value.map((p) => [p.ticke
 const refresh = () => P.refresh(tickersToQuote())
 
 onMounted(() => {
+  window.addEventListener('keydown', onKey)
   if (!countOf('CEDEAR') && openPositions.value.length) typeSel.value = 'all'
   const last = P.state.value.lastFetch
   const stale = !last || Date.now() - Date.parse(last) > 30 * 60 * 1000
   // Con los datos de muestra los costos son inventados: no se mezclan con cotizaciones reales.
   if (stale && openPositions.value.length && sourceLabel.value !== 'datos de muestra') refresh()
 })
+
+onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 
 const chartRows = computed(() => rows.value.filter((r) => r.pctUSD != null).sort((a, b) => b.pctUSD - a.pctUSD))
 const chartHeight = computed(() => Math.max(170, chartRows.value.length * 26 + 56))
@@ -100,6 +119,15 @@ const COLS = [['ticker', 'Activo', 'l'], ['pf', 'Cartera', 'l'], ['qty', 'Cantid
     </Panel>
 
     <div class="pos-controls">
+      <div class="search-box">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
+        <input ref="searchEl" v-model="query" type="search" placeholder="Buscar activo (AAPL, NVDA…)" aria-label="Buscar activo" autocomplete="off" spellcheck="false" @keydown.esc="query = ''" />
+        <button v-if="query" class="x-btn clear" aria-label="Borrar búsqueda" @click="query = ''; searchEl.focus()">×</button>
+      </div>
+      <select v-model="pfSel" aria-label="Filtrar por cartera" class="pf-select">
+        <option value="all">Todas las carteras</option>
+        <option v-for="o in pfOptions" :key="o.value" :value="o.value">{{ o.label }} ({{ o.n }})</option>
+      </select>
       <div class="seg" role="group" aria-label="Instrumento">
         <button :class="{ on: typeSel === 'CEDEAR' }" @click="typeSel = 'CEDEAR'">CEDEARs ({{ countOf('CEDEAR') }})</button>
         <button :class="{ on: typeSel === 'ACCION_AR' }" @click="typeSel = 'ACCION_AR'">Acciones AR ({{ countOf('ACCION_AR') }})</button>
@@ -110,8 +138,9 @@ const COLS = [['ticker', 'Activo', 'l'], ['pf', 'Cartera', 'l'], ['qty', 'Cantid
         <button :class="{ on: view === 'ticker' }" @click="view = 'ticker'">Consolidado por activo</button>
       </div>
     </div>
+    <p v-if="filtering" class="filter-note">Filtro activo: {{ base.length }} de {{ typed.length }} posición(es). Los totales y el gráfico se calculan solo con lo filtrado. <button class="link-btn" @click="clearFilters">Limpiar filtros</button></p>
 
-    <p v-if="!rows.length" class="empty">No hay posiciones abiertas con los filtros actuales.</p>
+    <p v-if="!rows.length" class="empty">{{ filtering ? 'Ninguna posición coincide con la búsqueda o la cartera elegida.' : 'No hay posiciones abiertas con los filtros actuales.' }}<br /><button v-if="filtering" class="ghost" style="margin-top:10px" @click="clearFilters">Limpiar filtros</button></p>
     <template v-else>
       <p v-if="!cclValue" class="warn">Falta el dólar CCL de hoy: cargalo arriba o tocá «Actualizar cotizaciones». Sin él no se puede calcular el valor en dólares (el rendimiento en pesos sí se muestra).</p>
       <p v-if="totals.noPrice.length" class="warn">Sin precio de hoy: {{ totals.noPrice.join(', ') }}. Cargalo a mano en la tabla; mientras tanto no entra en los totales.</p>

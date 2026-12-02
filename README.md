@@ -47,7 +47,7 @@ Pantalla **Cauciones** (y resumen en el Panel) sobre la tabla `cauciones` de tu 
 - Con el botón *Importar archivo* podés cargar `cauciones.csv` (del backup) junto con `trades.csv` y `portfolios.csv`.
 
 ## Posiciones abiertas (rendimiento en USD)
-Pantalla **Posiciones** (por defecto solo CEDEARs; también Acciones AR o Todos; por cartera o consolidado por activo).
+Pantalla **Posiciones** (por defecto solo CEDEARs; también Acciones AR o Todos; por cartera o consolidado por activo). Tiene **lupa** para buscar activos (uno o varios separados por coma, ej. `aapl, nvda`; la tecla `/` enfoca el buscador y `Esc` lo limpia) y **filtro por cartera**; los totales, el gráfico y la tabla se recalculan con lo filtrado.
 - **Costo en USD**: cada compra con su propio CCL (el cargado en la operación) más comisiones.
 - **Valor en USD** = cantidad × precio de hoy en ARS ÷ CCL de hoy (lo que obtendrías vendiendo hoy y pasando a dólares, sin comisión de venta). Rendimiento = (valor − costo) ÷ costo.
 - Tu base **no guarda cotizaciones**: los precios se piden desde el navegador a data912 (`/live/arg_cedears`, `/live/arg_stocks`, con demora) y el CCL a DolarAPI (con data912 `/live/ccl` de respaldo). Se guardan solo en el navegador (localStorage), nunca en la base. Cualquier precio o el CCL se puede cargar a mano y tiene prioridad sobre el automático.

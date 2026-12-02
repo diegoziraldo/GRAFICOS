@@ -286,3 +286,12 @@ describe('lectores de cotizaciones (formas supuestas, con validación)', () => {
     expect(validCcl(99)).toBeNull(); expect(validCcl(1500)).toBe(1500)
   })
 })
+
+import { parseQuery, matchesQuery } from '../src/domain/positions.js'
+describe('búsqueda de posiciones', () => {
+  it('uno o varios activos, sin importar mayúsculas ni separadores', () => {
+    expect(parseQuery(' aapl, nvda;  meli ')).toEqual(['AAPL', 'NVDA', 'MELI']); expect(parseQuery('')).toEqual([]); expect(parseQuery(null)).toEqual([])
+    expect(matchesQuery('AAPL', parseQuery('aap'))).toBe(true); expect(matchesQuery('AAPL', parseQuery('nvda, aapl'))).toBe(true)
+    expect(matchesQuery('KO', parseQuery('aapl'))).toBe(false); expect(matchesQuery('KO', [])).toBe(true)
+  })
+})
