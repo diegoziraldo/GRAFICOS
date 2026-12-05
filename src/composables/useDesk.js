@@ -1,5 +1,5 @@
 import { reactive, ref, computed } from 'vue'
-import { fetchTrades, fetchPortfolios, fetchCauciones } from '../api/client.js'
+import { fetchTrades, fetchPortfolios, fetchCauciones, fetchExtras } from '../api/client.js'
 import { buildLedger } from '../domain/engine.js'
 import { computeMetrics } from '../domain/metrics.js'
 import { caucionMetrics } from '../domain/cauciones.js'
@@ -14,6 +14,8 @@ const discarded = ref(0)
 const portfoliosError = ref('')
 const cauciones = ref([])
 const caucionesError = ref('')
+const extras = ref(null) // resto de tablas, se cargan al abrir Datos (o vienen de los archivos importados)
+const extrasLoading = ref(false)
 const source = ref('api') // 'api' | 'file'
 const sourceLabel = ref('')
 
@@ -52,6 +54,7 @@ const portfolioName = (id) => (id == null ? 'Sin cartera' : portfolioOptions.val
 
 async function load() {
   source.value = 'api'
+  extras.value = null
   loading.value = true
   error.value = ''
   try {
@@ -75,14 +78,20 @@ async function load() {
 function useImported(data, label) {
   trades.value = data.trades; portfolios.value = data.portfolios; discarded.value = data.discarded
   cauciones.value = data.cauciones || []; caucionesError.value = ''
+  extras.value = data.extras || { positions: [], alerts: [], watchlist: [], journal: [], checklistTickers: [], checklistIndicators: [], errors: {} }
   error.value = ''; portfoliosError.value = ''; loading.value = false; source.value = 'file'; sourceLabel.value = label
   filters.portfolio = 'all'
+}
+async function loadExtras(force = false) {
+  if (source.value === 'file' || (extras.value && !force)) return
+  extrasLoading.value = true
+  try { extras.value = await fetchExtras(portfolios.value) } finally { extrasLoading.value = false }
 }
 const resetFilters = () => Object.assign(filters, defaults())
 
 export function useDesk() {
   return {
-    loading, error, portfoliosError, cauciones, caucionesError, caucionesFor, caucionMetricsFor, portfolioOptions, unassigned, source, sourceLabel, useImported, trades, portfolios, discarded, filters, ledger, range, currencies,
+    loading, error, extras, extrasLoading, loadExtras, portfoliosError, cauciones, caucionesError, caucionesFor, caucionMetricsFor, portfolioOptions, unassigned, source, sourceLabel, useImported, trades, portfolios, discarded, filters, ledger, range, currencies,
     events, openPositions, filteredTrades, metricsFor, portfolioName, load, resetFilters,
   }
 }

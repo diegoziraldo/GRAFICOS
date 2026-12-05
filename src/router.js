@@ -8,6 +8,7 @@ import Calendar from './views/Calendar.vue'
 import Compare from './views/Compare.vue'
 import Cauciones from './views/Cauciones.vue'
 import Positions from './views/Positions.vue'
+import Data from './views/Data.vue'
 
 export default createRouter({
   history: createWebHashHistory(),
@@ -18,6 +19,7 @@ export default createRouter({
     { path: '/activos', component: Assets, meta: { title: 'Activos' } },
     { path: '/activos/:ticker', component: AssetDetail, meta: { title: 'Detalle de activo' } },
     { path: '/cauciones', component: Cauciones, meta: { title: 'Cauciones' } },
+    { path: '/datos', component: Data, meta: { title: 'Datos' } },
     { path: '/estadisticas', component: Stats, meta: { title: 'Estadísticas' } },
     { path: '/calendario', component: Calendar, meta: { title: 'Calendario' } },
     { path: '/comparar', component: Compare, meta: { title: 'Comparar períodos' } },

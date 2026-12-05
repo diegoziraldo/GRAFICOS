@@ -295,3 +295,87 @@ describe('búsqueda de posiciones', () => {
     expect(matchesQuery('KO', parseQuery('aapl'))).toBe(false); expect(matchesQuery('KO', [])).toBe(true)
   })
 })
+
+import { runChecks } from '../src/domain/quality.js'
+import { toCsv } from '../src/domain/csv.js'
+import { kindOf, parseTable } from '../src/domain/importer.js'
+describe('calidad de datos', () => {
+  const lvl = (checks, id) => checks.find((c) => c.id === id)
+  const run = (trades, extra = {}) => runChecks({ trades, ledger: buildLedger(trades), today: '2026-01-10', ...extra })
+  it('todo en orden: sin avisos', () => {
+    const c = run([buy('2025-01-02', 'A', 10, 100, { ccl: 1000, fee: 1, portfolioId: 1 }), sell('2025-01-09', 'A', 5, 110, { ccl: 1100, fee: 1, portfolioId: 1 })])
+    expect(c.filter((x) => x.level === 'warn')).toHaveLength(0)
+    expect(lvl(c, 'ccl').level).toBe('ok'); expect(lvl(c, 'dup').level).toBe('ok'); expect(lvl(c, 'fee').level).toBe('ok')
+  })
+  it('sin CCL, sin cartera, sin comisión, repetidas y fecha futura', () => {
+    const t = [buy('2025-01-02', 'A', 10, 100), buy('2025-01-02', 'A', 10, 100), buy('2026-03-01', 'B', 1, 5, { ccl: 900, fee: 1, portfolioId: 1 })]
+    const c = run(t)
+    expect(lvl(c, 'ccl')).toMatchObject({ level: 'warn' }); expect(lvl(c, 'ccl').items).toHaveLength(2)
+    expect(lvl(c, 'dup').level).toBe('warn'); expect(lvl(c, 'dup').items[0]).toMatch(/× 2/)
+    expect(lvl(c, 'future').level).toBe('warn'); expect(lvl(c, 'pf').level).toBe('info'); expect(lvl(c, 'fee').level).toBe('info')
+    expect(c[0].level).toBe('warn') // los avisos van primero
+  })
+  it('venta mayor a lo comprado', () => {
+    expect(lvl(run([buy('2025-01-02', 'A', 1, 10, { ccl: 1 }), sell('2025-01-05', 'A', 3, 12, { ccl: 1 })]), 'anom').level).toBe('warn')
+  })
+  it('tipo de instrumento distinto entre operaciones y posiciones registradas', () => {
+    const t = [buy('2025-01-02', 'TGS', 10, 100, { ccl: 1, portfolioId: 3, assetType: 'CEDEAR' })]
+    const pos = [{ portfolioId: 3, ticker: 'TGS', assetType: 'ACCION_AR', quantity: 10, avgPrice: 100 }]
+    const c = run(t, { positions: pos }); expect(lvl(c, 'type').level).toBe('warn'); expect(lvl(c, 'type').items[0]).toMatch(/TGS.*CEDEAR.*ACCION_AR/)
+    expect(lvl(run(t, { positions: [{ ...pos[0], assetType: 'CEDEAR' }] }), 'type').level).toBe('ok')
+  })
+  it('posiciones registradas vs. operaciones: coinciden, difieren, faltan', () => {
+    const t = [buy('2025-01-02', 'A', 10, 100, { ccl: 1, portfolioId: 1 }), buy('2025-01-02', 'B', 5, 50, { ccl: 1, portfolioId: 1 })]
+    const ok = [{ portfolioId: 1, ticker: 'A', quantity: 10, avgPrice: 100, assetType: 'CEDEAR' }, { portfolioId: 1, ticker: 'B', quantity: 5, avgPrice: 50, assetType: 'CEDEAR' }]
+    expect(lvl(run(t, { positions: ok }), 'recon')).toMatchObject({ level: 'ok' })
+    const bad = lvl(run(t, { positions: [{ ...ok[0], quantity: 12 }, { portfolioId: 2, ticker: 'Z', quantity: 1, avgPrice: 1, assetType: 'CEDEAR' }] }), 'recon')
+    expect(bad.level).toBe('warn'); expect(bad.items).toHaveLength(3) // A distinta, B no registrada, Z solo registrada
+    expect(lvl(run(t, { positions: [] }), 'recon').level).toBe('info'); expect(lvl(run(t), 'recon').level).toBe('info')
+  })
+  it('precio fuera de lo habitual (posible error de tipeo) y cauciones vencidas', () => {
+    const t = [buy('2025-01-02', 'L', 1, 100, { ccl: 1 }), buy('2025-01-03', 'L', 1, 105, { ccl: 1 }), buy('2025-01-04', 'L', 1, 98, { ccl: 1 }), buy('2025-01-05', 'L', 1, 1000, { ccl: 1 })]
+    const o = lvl(run(t), 'outl'); expect(o.level).toBe('info'); expect(o.items).toHaveLength(1); expect(o.items[0]).toMatch(/precio 1000/)
+    const cau = [{ status: 'ACTIVA', endDate: '2025-12-01', startDate: '2025-11-30', broker: 'IOL', currency: 'ARS', amount: 1000 }, { status: 'FINALIZADA', endDate: '2025-01-01', startDate: '2024-12-31', broker: 'IOL', currency: 'ARS', amount: 1 }]
+    expect(lvl(run(t, { cauciones: cau }), 'cau')).toMatchObject({ level: 'warn' }); expect(lvl(run(t, { cauciones: [cau[1]] }), 'cau').level).toBe('ok')
+  })
+  it('limita el detalle a 25 y cuenta el resto', () => {
+    const t = Array.from({ length: 40 }, (_, i) => buy(`2025-01-${String((i % 28) + 1).padStart(2, '0')}`, `T${i}`, 1, 10))
+    const c = lvl(run(t), 'ccl'); expect(c.items).toHaveLength(25); expect(c.more).toBe(15)
+  })
+})
+describe('lectura de las otras tablas del backup y CSV', () => {
+  it('reconoce cada tabla por su cabecera (incluidas las partidas por CHECK)', () => {
+    expect(kindOf("id,ticker,type,'TARGET','STOP_LOSS')),price,triggered,created_at,updated_at\n\"5\",\"AAPL\",\"TARGET\",\"\",\"\",\"419.46\",\"0\",\"2026-09-12\",\"2026-09-14\"")).toBe('alerts')
+    expect(kindOf('id,symbol,name,position,created_at\n"53","AMAT","P","0","2026-09-14"')).toBe('watchlist')
+    expect(kindOf('id,symbol,sector,expanded,created_at,updated_at\n"6","AAPL","Tec","0","a","b"')).toBe('checklistTickers')
+    expect(kindOf('id,ticker_id,text,weight,checked,position,created_at\n"17","7","x","3","1","0","a"')).toBe('checklistIndicators')
+    expect(kindOf("id,portfolio_id,asset_type,'ACCION_AR')),ticker,underlying_ticker,ratio,sector,quantity,avg_price,target_weight,manual_price,created_at,updated_at\n\"1\"")).toBe('positions')
+    expect(kindOf('fecha,ticker,operacion,cantidad,precio\n2025-01-02,X,COMPRA,1,10')).toBe('trades')
+  })
+  it('parseTable: camelCase, números y vacíos como null, ignora cabeceras inválidas', () => {
+    const r = parseTable("id,portfolio_id,asset_type,'ACCION_AR')),ticker,ratio,avg_price,manual_price\n\"100\",\"3\",\"CEDEAR\",\"\",\"GLOB\",\"\",\"10941.13\",\"\"")
+    expect(r).toEqual([{ id: 100, portfolioId: 3, assetType: 'CEDEAR', ticker: 'GLOB', ratio: null, avgPrice: 10941.13, manualPrice: null }])
+  })
+  it('importFiles: checklist enlaza indicadores con su ticker, y acepta archivos sueltos', () => {
+    const r = importFiles([
+      { name: 't.csv', text: 'id,symbol,sector,expanded,created_at,updated_at\n"6","AAPL","Tec","0","a","b"' },
+      { name: 'i.csv', text: 'id,ticker_id,text,weight,checked,position,created_at\n"17","6","Tendencia","3","1","0","a"' },
+    ])
+    expect(r.trades).toEqual([]); expect(r.extras.checklistIndicators[0]).toMatchObject({ ticker: 'AAPL', text: 'Tendencia', checked: 1 })
+    expect(() => importFiles([{ name: 'x.csv', text: '' }])).toThrow()
+  })
+  it('toCsv escapa comas, comillas y saltos de línea', () => {
+    expect(toCsv(['a', 'b'], [['x,y', 'di "hola"'], [null, 'l1\nl2']])).toBe('a,b\r\n"x,y","di ""hola"""\r\n,"l1\nl2"')
+  })
+})
+
+describe('carteras vs. watchlist (ambas tienen columna name)', () => {
+  it('importar juntos portfolios y watchlist no los confunde', () => {
+    const r = importFiles([
+      { name: 'watchlist_us.csv', text: 'id,symbol,name,position,created_at\n"53","AMAT","Applied Materials","0","2026-09-14"' },
+      { name: 'portfolios.csv', text: 'id,name,notes,created_at,updated_at\n"3","DIEGO","","a","b"' },
+      { name: 'trades.csv', text: 'fecha,ticker,operacion,cantidad,precio,portfolio_id\n2026-01-02,X,COMPRA,1,10,3' },
+    ])
+    expect(r.portfolios).toEqual([{ id: 3, name: 'DIEGO' }]); expect(r.extras.watchlist).toHaveLength(1); expect(r.trades).toHaveLength(1)
+  })
+})

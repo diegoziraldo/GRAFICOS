@@ -3,7 +3,7 @@
 Un solo proyecto con todo lo necesario:
 
 - **Frontend** Vue 3 + Vite (`src/`).
-- **Backend** Hono (`worker/index.js` para Workers, `functions/api/[[route]].js` para Pages): API de **solo lectura** (`GET /api/trades`, `/api/portfolios`, `/api/cauciones`, `/api/cauciones/summary`, `/api/health`). Usa tus archivos `functions/_lib/trades.js`, `portfolios.js` y `cauciones.js` sin cambios, sobre tu base **D1 existente**.
+- **Backend** Hono (`worker/index.js` para Workers, `functions/api/[[route]].js` para Pages): API de **solo lectura** (`GET /api/trades`, `/api/portfolios`, `/api/portfolios/:id/positions`, `/api/cauciones`, `/api/cauciones/summary`, `/api/alerts`, `/api/watchlist/us`, `/api/checklist`, `/api/journal`, `/api/health`). Usa tus archivos `functions/_lib/` (`trades`, `portfolios`, `cauciones`, `alerts`, `watchlist`, `checklist`, `journal`) sin cambios; solo se exponen sus funciones de lectura. No se expone `/api/db-check` (en tu backend original escribe una fila), sobre tu base **D1 existente**.
 - **No toca la base**: no hay rutas para crear, editar ni borrar. No hace falta correr migraciones (tu D1 ya tiene `ccl`, `sector` y `portfolio_id`).
 
 > Es un proyecto **nuevo** de Pages: no reemplaza tu bitácora actual (`trader-page`). Los dos pueden compartir la misma base D1.
@@ -47,12 +47,17 @@ Pantalla **Cauciones** (y resumen en el Panel) sobre la tabla `cauciones` de tu 
 - Con el botón *Importar archivo* podés cargar `cauciones.csv` (del backup) junto con `trades.csv` y `portfolios.csv`.
 
 ## Posiciones abiertas (rendimiento en USD)
-Pantalla **Posiciones** (por defecto solo CEDEARs; también Acciones AR o Todos; por cartera o consolidado por activo). Tiene **lupa** para buscar activos (uno o varios separados por coma, ej. `aapl, nvda`; la tecla `/` enfoca el buscador y `Esc` lo limpia) y **filtro por cartera**; los totales, el gráfico y la tabla se recalculan con lo filtrado.
+Pantalla **Posiciones** (por defecto solo CEDEARs; también Acciones AR o Todos; por cartera o consolidado por activo). Muestra el **sector** de cada activo, la **exposición por sector y por cartera** (% del valor actual en USD) y exporta la tabla a CSV. La cartera se elige en la barra superior. Tiene **lupa** para buscar activos (uno o varios separados por coma, ej. `aapl, nvda`; la tecla `/` enfoca el buscador y `Esc` lo limpia) ; los totales, los gráficos y la tabla se recalculan con lo filtrado.
 - **Costo en USD**: cada compra con su propio CCL (el cargado en la operación) más comisiones.
 - **Valor en USD** = cantidad × precio de hoy en ARS ÷ CCL de hoy (lo que obtendrías vendiendo hoy y pasando a dólares, sin comisión de venta). Rendimiento = (valor − costo) ÷ costo.
 - Tu base **no guarda cotizaciones**: los precios se piden desde el navegador a data912 (`/live/arg_cedears`, `/live/arg_stocks`, con demora) y el CCL a DolarAPI (con data912 `/live/ccl` de respaldo). Se guardan solo en el navegador (localStorage), nunca en la base. Cualquier precio o el CCL se puede cargar a mano y tiene prioridad sobre el automático.
 - Si falta el precio, el CCL de hoy o el CCL de alguna compra, ese dato queda vacío y se avisa: no se estima. Los totales en USD incluyen solo posiciones completas.
 - Validación: las cantidades y costos promedio que calcula la app desde `trades` coinciden con `portfolio_positions` (26 de 26 posiciones en el backup de prueba).
+
+## Datos de la base (solo lectura)
+Pantalla **Datos**: resumen con la cantidad de filas de cada tabla (operaciones, cauciones, carteras, posiciones registradas, alertas, watchlist, checklist, bitácora), **calidad de datos** y un **explorador** con búsqueda en todas las columnas, orden, selector de columnas, paginación y exportación a CSV. No aplica los filtros de la barra superior: muestra todo.
+Chequeos de calidad (no corrigen nada, solo avisan): operaciones sin CCL / sin cartera / sin comisión / repetidas / con fecha futura, ventas sin posición suficiente, tipo de instrumento inconsistente (CEDEAR vs Acción AR), posiciones registradas vs. posiciones calculadas desde las operaciones, precios 4 veces o más alejados de la mediana del activo (posible error de tipeo) y cauciones vencidas sin finalizar.
+Con el botón *Importar archivo* se pueden cargar también `portfolio_positions.csv`, `alerts.csv`, `watchlist_us.csv`, `checklist_tickers.csv` y `checklist_indicators.csv` del backup: el explorador y los chequeos funcionan igual.
 
 ## Método de cálculo y límites
 Costo promedio ponderado por (cartera, ticker); comisión de compra suma al costo, comisión de venta resta del resultado; USD con el CCL de cada operación (si falta, no se estima); las ventas se asignan al período por fecha de venta. No hay precios de mercado en la base, así que no se muestran resultado no realizado ni patrimonio a mercado.

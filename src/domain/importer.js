@@ -110,9 +110,9 @@ export function parsePortfolioNames(text) {
 }
 
 const isPortfolioFile = (text) => {
-  if (/^\s*[[{]/.test(text)) return /"name"/.test(text) && !/"ticker"/.test(text)
+  if (/^\s*[[{]/.test(text)) return /"name"/.test(text) && !/"(ticker|symbol)"/.test(text)
   const h = (parseCsv(text)[0] || []).map(strip)
-  return (h.includes('name') || h.includes('nombre')) && !h.includes('ticker')
+  return (h.includes('name') || h.includes('nombre')) && !h.includes('ticker') && !h.includes('symbol') // la watchlist también tiene `name`
 }
 
 const isCaucionFile = (text) => {
@@ -133,16 +133,48 @@ export function parseCauciones(text) {
   return rows.map((r, i) => normalizeCaucion(r, i + 1)).filter(Boolean)
 }
 
-// Acepta varios archivos a la vez: operaciones + carteras y/o cauciones (todos opcionales salvo
-// que haya al menos operaciones o cauciones). Detecta cada archivo por su contenido.
+// ---- Otras tablas del backup (posiciones, alertas, watchlist, checklist): se leen tal cual.
+const camel = (k) => k.replace(/_([a-z0-9])/g, (_, c) => c.toUpperCase())
+const cell = (v) => { if (v === '' || v == null) return null; const t = String(v); return /^-?\d+(\.\d+)?$/.test(t) ? Number(t) : t }
+export function parseTable(text) {
+  const t = parseCsv(text)
+  const h = (t[0] || []).map(strip)
+  // Las cabeceras partidas por un CHECK (p. ej. 'USD')) ) no son nombres válidos y se ignoran.
+  const keep = h.map((k, i) => [k, i]).filter(([k]) => /^[a-z_][a-z0-9_]*$/.test(k))
+  return t.slice(1).map((r) => Object.fromEntries(keep.map(([k, i]) => [camel(k), cell(r[i])])))
+}
+const headers = (text) => (parseCsv(text)[0] || []).map(strip)
+export function kindOf(text) {
+  if (isCaucionFile(text)) return 'cauciones'
+  if (isPortfolioFile(text)) return 'portfolios'
+  if (/^\s*[[{]/.test(text)) return 'trades'
+  const h = headers(text), has = (...k) => k.every((x) => h.includes(x))
+  if (has('avg_price', 'portfolio_id', 'ticker')) return 'positions'
+  if (has('triggered', 'ticker', 'price')) return 'alerts'
+  if (has('ticker_id', 'text', 'weight')) return 'checklistIndicators'
+  if (has('symbol', 'sector', 'expanded')) return 'checklistTickers'
+  if (has('symbol', 'position') && !has('sector')) return 'watchlist'
+  if (has('entry_date', 'market', 'symbol')) return 'journal'
+  return 'trades'
+}
+
+// Acepta varios archivos a la vez y detecta cada uno por su contenido: operaciones, carteras,
+// cauciones y el resto de las tablas (posiciones, alertas, watchlist, checklist, bitácora).
 export function importFiles(files) {
-  const caucionFile = files.find((f) => isCaucionFile(f.text))
-  const portfolioFile = files.find((f) => f !== caucionFile && isPortfolioFile(f.text))
-  const tradesFile = files.find((f) => f !== caucionFile && f !== portfolioFile)
-  if (!tradesFile && !caucionFile) throw new Error('Falta el archivo de operaciones (trades) o de cauciones.')
+  const kinds = files.map((f) => ({ f, k: kindOf(f.text) }))
+  const pick = (k) => kinds.find((x) => x.k === k)?.f
+  const caucionFile = pick('cauciones'), portfolioFile = pick('portfolios'), tradesFile = pick('trades')
+  const extras = { positions: [], alerts: [], watchlist: [], journal: [], checklistTickers: [], checklistIndicators: [], errors: {} }
+  for (const [k, key] of [['positions', 'positions'], ['alerts', 'alerts'], ['watchlist', 'watchlist'], ['journal', 'journal'], ['checklistTickers', 'checklistTickers'], ['checklistIndicators', 'checklistIndicators']]) {
+    const f = pick(k); if (f) extras[key] = parseTable(f.text)
+  }
+  const sym = new Map(extras.checklistTickers.map((t) => [t.id, t.symbol]))
+  extras.checklistIndicators = extras.checklistIndicators.map((i) => ({ ticker: sym.get(i.tickerId) ?? null, ...i }))
+  const hasExtras = Object.entries(extras).some(([k, v]) => k !== 'errors' && v.length)
+  if (!tradesFile && !caucionFile && !hasExtras) throw new Error('No reconocí ningún archivo: esperaba operaciones (trades), cauciones, carteras, posiciones, alertas, watchlist o checklist.')
   const cauciones = caucionFile ? parseCauciones(caucionFile.text) : []
   if (caucionFile && !cauciones.length) throw new Error('No se encontró ninguna caución válida (revisá fecha, plazo, monto, TNA y comisión).')
-  if (!tradesFile) return { trades: [], portfolios: [], discarded: 0, cauciones }
   const names = portfolioFile ? parsePortfolioNames(portfolioFile.text) : new Map()
-  return { ...importFromText(tradesFile.text, tradesFile.name, names), cauciones }
+  const base = tradesFile ? importFromText(tradesFile.text, tradesFile.name, names) : { trades: [], portfolios: [...names].map(([id, name]) => ({ id, name })), discarded: 0 }
+  return { ...base, cauciones, extras }
 }

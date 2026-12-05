@@ -59,7 +59,7 @@ export async function fetchTrades() {
 
 export async function fetchPortfolios() {
   const raw = await get('/portfolios')
-  return Array.isArray(raw) ? raw.map((p) => ({ id: p.id, name: p.name })) : []
+  return Array.isArray(raw) ? raw.map((p) => ({ id: p.id, name: p.name, notes: p.notes ?? '', createdAt: p.createdAt ?? null, updatedAt: p.updatedAt ?? null })) : []
 }
 
 // Cauciones: lectura de GET /api/cauciones. Las filas inválidas se descartan.
@@ -67,4 +67,22 @@ export async function fetchCauciones() {
   const raw = await get('/cauciones')
   if (!Array.isArray(raw)) throw new Error('Respuesta inesperada de /cauciones')
   return raw.map((r, i) => normalizeCaucion(r, i + 1)).filter(Boolean)
+}
+
+// Resto de las tablas (solo lectura) para el explorador de datos. Cada una falla por separado.
+const settle = async (fn) => { try { return { rows: await fn() } } catch (e) { return { rows: [], error: e.message } } }
+export async function fetchExtras(portfolios = []) {
+  const [alerts, watchlist, checklist, journal, positions] = await Promise.all([
+    settle(() => get('/alerts')), settle(() => get('/watchlist/us')), settle(() => get('/checklist')), settle(() => get('/journal')),
+    settle(async () => (await Promise.all(portfolios.map((p) => get(`/portfolios/${p.id}/positions`)))).flat()),
+  ])
+  const list = (r) => (Array.isArray(r.rows) ? r.rows : [])
+  const cl = list(checklist)
+  const inds = (t) => (Array.isArray(t.indicators) ? t.indicators : [])
+  return {
+    positions: list(positions), alerts: list(alerts), watchlist: list(watchlist), journal: list(journal),
+    checklistTickers: cl.map(({ indicators, ...t }) => ({ ...t, indicatorsCount: inds({ indicators }).length, indicatorsChecked: inds({ indicators }).filter((i) => i.checked).length })),
+    checklistIndicators: cl.flatMap((t) => inds(t).map((i) => ({ ticker: t.symbol, ...i }))),
+    errors: Object.fromEntries([['positions', positions], ['alerts', alerts], ['watchlist', watchlist], ['checklist', checklist], ['journal', journal]].filter(([, r]) => r.error).map(([k, r]) => [k, r.error])),
+  }
 }

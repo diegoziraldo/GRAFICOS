@@ -8,6 +8,10 @@ import { Hono } from 'hono';
 import * as trades from '../functions/_lib/trades.js';
 import * as portfolios from '../functions/_lib/portfolios.js';
 import * as cauciones from '../functions/_lib/cauciones.js';
+import * as alerts from '../functions/_lib/alerts.js';
+import * as watchlist from '../functions/_lib/watchlist.js';
+import * as checklist from '../functions/_lib/checklist.js';
+import * as journal from '../functions/_lib/journal.js';
 
 const app = new Hono().basePath('/api');
 
@@ -33,6 +37,15 @@ app.get('/trades', h(async (c) => c.json(await trades.getAll(c.env.DB))));
 app.get('/portfolios', h(async (c) => c.json(await portfolios.getAllPortfolios(c.env.DB))));
 app.get('/cauciones/summary', h(async (c) => c.json(await cauciones.getSummary(c.env.DB))));
 app.get('/cauciones', h(async (c) => c.json(await cauciones.getAll(c.env.DB))));
+app.get('/alerts', h(async (c) => c.json(await alerts.getAll(c.env.DB))));
+app.get('/watchlist/us', h(async (c) => c.json(await watchlist.getAll(c.env.DB))));
+app.get('/checklist', h(async (c) => c.json(await checklist.getAll(c.env.DB))));
+app.get('/journal', h(async (c) => c.json(await journal.getAll(c.env.DB))));
+app.get('/portfolios/:id/positions', h(async (c) => {
+  const id = Number(c.req.param('id'));
+  if (!Number.isInteger(id)) return c.json({ error: 'id inválido' }, 400);
+  return c.json(await portfolios.getPositions(c.env.DB, id));
+}));
 app.notFound((c) => c.json({ error: 'No encontrado (API de solo lectura)' }, 404));
 
 export default {
