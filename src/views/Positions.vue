@@ -2,7 +2,7 @@
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useDesk } from '../composables/useDesk.js'
 import { usePrices } from '../composables/usePrices.js'
-import { consolidateByTicker, valuePositions, positionTotals, parseQuery, matchesQuery } from '../domain/positions.js'
+import { consolidateByTicker, valuePositions, positionTotals, parseQuery, matchesQuery, sectorMapFromTrades } from '../domain/positions.js'
 import { iso } from '../domain/periods.js'
 import { money, signedMoney, pct, plainPct, num, qty, date, tone } from '../domain/format.js'
 import { downloadCsv } from '../domain/csv.js'
@@ -31,12 +31,7 @@ const onKey = (e) => {
 }
 const list = computed(() => (view.value === 'ticker' ? consolidateByTicker(base.value) : base.value))
 const cclValue = computed(() => P.ccl.value?.value ?? null)
-// Sector de cada activo: el más usado en tus operaciones (ignora "General").
-const sectorMap = computed(() => {
-  const c = new Map()
-  for (const t of trades.value) { if (!t.sector || t.sector === 'General') continue; const m = c.get(t.ticker) || new Map(); m.set(t.sector, (m.get(t.sector) || 0) + 1); c.set(t.ticker, m) }
-  return new Map([...c].map(([tk, m]) => [tk, [...m].sort((a, b) => b[1] - a[1])[0][0]]))
-})
+const sectorMap = computed(() => sectorMapFromTrades(trades.value))
 const sectorOf = (tk) => sectorMap.value.get(tk) ?? 'Sin sector'
 const withSector = (rs) => rs.map((r) => ({ ...r, sector: sectorOf(r.ticker) }))
 const rows = computed(() => withSector(valuePositions(list.value, P.priceOf, cclValue.value, today)))

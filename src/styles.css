@@ -288,3 +288,9 @@ td.long { max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
   .side .more-pop a.active { background: #12275a; color: var(--text); border-top: 0; }
   .more-pop .nl-full { display: inline; } .more-pop .nl-short { display: none; }
 }
+
+/* Capital y seguimiento */
+.kpi-grid.inner { margin-bottom: 12px; } .quote-line { margin: 0; font-size: 13px; color: var(--muted); line-height: 1.5; }
+.more-pop { max-height: 70vh; overflow: auto; }
+
+.kpi-grid.k5 { grid-template-columns: repeat(5, minmax(0, 1fr)); } @media (max-width: 1279px) { .kpi-grid.k5 { grid-template-columns: repeat(3, minmax(0, 1fr)); } } @media (max-width: 860px) { .kpi-grid.k5 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

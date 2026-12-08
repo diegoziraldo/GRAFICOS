@@ -379,3 +379,89 @@ describe('carteras vs. watchlist (ambas tienen columna name)', () => {
     expect(r.portfolios).toEqual([{ id: 3, name: 'DIEGO' }]); expect(r.extras.watchlist).toHaveLength(1); expect(r.trades).toHaveLength(1)
   })
 })
+
+import { capitalPoints, capitalStats, flowsByPeriod } from '../src/domain/capital.js'
+import { impliedUnderlying, checklistScore, evalAlert, buildTracking } from '../src/domain/tracking.js'
+describe('evolución del capital (a costo)', () => {
+  const ts = [
+    buy('2025-01-02', 'A', 10, 100, { fee: 10, ccl: 1000, portfolioId: 1 }),   // costo 1010 ARS · US$1,01
+    buy('2025-01-10', 'B', 5, 200, { ccl: 1000, portfolioId: 2 }),             // +1000 ARS · +US$1
+    sell('2025-01-20', 'A', 10, 120, { ccl: 1100, portfolioId: 1 }),           // cierra A
+  ]
+  const tl = buildLedger(ts).timeline
+  it('el motor deja una foto por día con el costo de cada posición abierta', () => {
+    expect(tl.map((s) => s.date)).toEqual(['2025-01-02', '2025-01-10', '2025-01-20'])
+    expect(tl[1].positions.reduce((a, e) => a + e[3], 0)).toBeCloseTo(2010); expect(tl[2].positions).toHaveLength(1)
+  })
+  it('serie escalonada, extendida hasta hoy, con máximo, promedio por días y variación', () => {
+    const pts = capitalPoints(tl, { today: '2025-01-30' })
+    expect(pts.map((p) => [p.date, p.ars])).toEqual([['2025-01-02', 1010], ['2025-01-10', 2010], ['2025-01-20', 1000], ['2025-01-30', 1000]])
+    const s = capitalStats(pts, 'ARS')
+    expect(s).toMatchObject({ start: 1010, end: 1000, peak: 2010, peakDate: '2025-01-10', change: -10 })
+    expect(s.avg).toBeCloseTo((1010 * 8 + 2010 * 10 + 1000 * 10) / 28, 6); expect(s.changePct).toBeCloseTo(-10 / 1010, 6)
+    expect(capitalStats(pts, 'USD')).toMatchObject({ start: expect.closeTo(1.01, 6), peak: expect.closeTo(2.01, 6) })
+  })
+  it('ventana de período: arranca con el estado vigente a esa fecha; antes de la primera operación no hay serie', () => {
+    const w = capitalPoints(tl, { from: '2025-01-15', to: '2025-01-25', today: '2025-01-30' })
+    expect(w.map((p) => [p.date, p.ars])).toEqual([['2025-01-15', 2010], ['2025-01-20', 1000], ['2025-01-25', 1000]])
+    expect(capitalPoints(tl, { from: '2024-01-01', to: '2024-12-31', today: '2025-01-30' })).toEqual([])
+    expect(capitalPoints([], { today: '2025-01-30' })).toEqual([])
+  })
+  it('filtros y agrupación por cartera', () => {
+    const p1 = capitalPoints(tl, { passes: (e) => e[0] === 1, today: '2025-01-30' })
+    expect(p1.map((p) => p.ars)).toEqual([1010, 1010, 0, 0])
+    const g = capitalPoints(tl, { keyFn: (e) => `C${e[0]}`, today: '2025-01-30' })[1].groups
+    expect(g.get('C1').ars).toBeCloseTo(1010); expect(g.get('C2').ars).toBeCloseTo(1000)
+  })
+  it('varias operaciones el mismo día: queda el estado de fin de día; sin CCL el USD queda incompleto y se avisa', () => {
+    const two = buildLedger([buy('2025-02-01', 'A', 1, 100, { ccl: 1000 }), buy('2025-02-01', 'B', 1, 50), sell('2025-02-01', 'A', 1, 110, { ccl: 1000 })]).timeline
+    expect(two).toHaveLength(1)
+    const pts = capitalPoints(two, { today: '2025-02-01' }); expect(pts[0]).toMatchObject({ ars: 50, usd: 0, missing: 1 })
+    expect(capitalStats(pts, 'USD').usdMissing).toBe(1)
+  })
+  it('compras y ventas por período (brutas); en USD solo con CCL', () => {
+    const f = flowsByPeriod(ts, 'ARS', 'month')
+    expect(f.rows).toEqual([{ key: '2025-01', buys: 2000, sells: 1200 }]); expect(f.buys - f.sells).toBe(800)
+    const noCcl = flowsByPeriod([...ts, buy('2025-01-25', 'C', 1, 10)], 'USD', 'month')
+    expect(noCcl.skipped).toBe(1); expect(noCcl.rows[0].buys).toBeCloseTo(2); expect(noCcl.rows[0].sells).toBeCloseTo(1200 / 1100, 6)
+  })
+})
+describe('seguimiento: alertas, watchlist y checklist', () => {
+  it('precio estimado del subyacente y puntaje del checklist', () => {
+    expect(impliedUnderlying(30000, 1500, 20)).toBe(400); expect(impliedUnderlying(30000, 1500, null)).toBeNull(); expect(impliedUnderlying(0, 1500, 20)).toBeNull()
+    expect(checklistScore([{ weight: 3, checked: true }, { weight: 1, checked: false }, { weight: 1, checked: true }])).toEqual({ score: 4 / 5, checked: 2, total: 3 })
+    expect(checklistScore([]).score).toBeNull(); expect(checklistScore(undefined).total).toBe(0)
+  })
+  it('objetivo y stop se superan según el precio; entrada solo informa la distancia', () => {
+    expect(evalAlert({ type: 'TARGET', price: 419.46 }, 400).reached).toBe(false); expect(evalAlert({ type: 'TARGET', price: 419.46 }, 400).distance).toBeCloseTo(419.46 / 400 - 1, 6)
+    expect(evalAlert({ type: 'TARGET', price: 400 }, 400).reached).toBe(true); expect(evalAlert({ type: 'STOP_LOSS', price: 309 }, 300).reached).toBe(true)
+    expect(evalAlert({ type: 'STOP_LOSS', price: 309 }, 310).reached).toBe(false)
+    expect(evalAlert({ type: 'IN', price: 365 }, 400)).toEqual({ distance: 365 / 400 - 1, reached: null })
+    expect(evalAlert({ type: 'IN', price: 365 }, null)).toEqual({ distance: null, reached: null }); expect(evalAlert({ type: 'IN', price: null }, 400).distance).toBeNull()
+  })
+  const holdings = [{ ticker: 'AAPL', qty: 10, pctUSD: 0.12 }]
+  const registered = [{ ticker: 'AAPL', underlyingTicker: 'AAPL', ratio: 20 }, { ticker: 'MELI', underlyingTicker: 'MELI', ratio: 120 }]
+  const base = { holdings, registered, ccl: 1500, today: '2026-10-10',
+    alerts: [{ id: 1, ticker: 'aapl', type: 'TARGET', price: 419.46, triggered: false, created_at: '2026-09-12 01:13:51' }, { id: 2, ticker: 'AAPL', type: 'STOP_LOSS', price: 309.43, triggered: true, created_at: '2026-09-14' }, { id: 3, ticker: 'SNDK', type: 'IN', price: 2000, triggered: false }],
+    watchlist: [{ symbol: 'AAPL', created_at: '2026-09-14 21:08:41' }, { symbol: 'AMAT', created_at: '2026-10-01' }],
+    checklistTickers: [{ symbol: 'AAPL', sector: 'Tec' }, { symbol: 'AMAT', sector: 'Semis' }], checklistIndicators: [{ ticker: 'AAPL', weight: 3, checked: 1 }, { ticker: 'AAPL', weight: 1, checked: 0 }] }
+  it('cruza alertas con la cartera y estima el precio con el ratio', () => {
+    const t = buildTracking({ ...base, priceOf: (tk) => (tk === 'AAPL' ? { price: 30000 } : null) })
+    const [target, stop, entry] = t.alertRows
+    expect(target).toMatchObject({ ticker: 'AAPL', type: 'Objetivo', status: 'Pendiente', held: 'Sí', qty: 10, pctUSD: 0.12, age: 28 }); expect(target.implied).toBe(400); expect(target.distance).toBeCloseTo(0.04865, 4)
+    expect(stop.status).toBe('Disparada'); expect(entry).toMatchObject({ held: 'No', implied: null, distance: null, status: 'Pendiente' })
+    const high = buildTracking({ ...base, priceOf: () => ({ price: 40000 }) }).alertRows[0]
+    expect(high.status).toBe('Superada (sin marcar)'); expect(high.reached).toBe(true)
+  })
+  it('sin precio no se estima nada; la watchlist y el checklist se cruzan por símbolo', () => {
+    const t = buildTracking({ ...base, priceOf: () => null })
+    expect(t.alertRows.every((a) => a.implied == null && a.distance == null)).toBe(true)
+    expect(t.watchRows.map((w) => [w.symbol, w.held, w.alerts, w.checklist])).toEqual([['AAPL', 'Sí', 'Objetivo 419.46 · Stop loss 309.43', 0.75], ['AMAT', 'No', null, null]])
+    expect(t.checkRows.find((c) => c.symbol === 'AAPL')).toMatchObject({ score: 0.75, checked: 1, total: 2, held: 'Sí', watched: 'Sí' })
+    expect(t.kpis).toMatchObject({ alerts: 3, pending: 2, triggered: 1, alertsOnHeld: 2, watch: 2, watchHeld: 1, check: 2, avgScore: 0.75 })
+  })
+  it('reconoce el CEDEAR por el ticker del subyacente', () => {
+    const r = buildTracking({ holdings: [{ ticker: 'BRKB', qty: 1, pctUSD: 0 }], registered: [{ ticker: 'BRKB', underlyingTicker: 'BRK.B', ratio: 22 }], watchlist: [{ symbol: 'BRK.B' }], priceOf: (t) => (t === 'BRKB' ? { price: 22000 } : null), ccl: 1000, today: '2026-01-01' })
+    expect(r.watchRows[0]).toMatchObject({ held: 'Sí', priceARS: 22000 }); expect(r.watchRows[0].implied).toBe(484)
+  })
+})

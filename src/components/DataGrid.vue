@@ -54,8 +54,9 @@ const pages = computed(() => Math.max(1, Math.ceil(filtered.value.length / size.
 const view = computed(() => filtered.value.slice((page.value - 1) * size.value, page.value * size.value))
 const sortBy = (k) => { dir.value = sortKey.value === k ? -dir.value : 1; sortKey.value = k; page.value = 1 }
 
-function fmt(c, v) {
+function fmt(c, v, row) {
   if (v == null || v === '') return '—'
+  if (c.format) return c.format(v, row)
   if (c.type === 'bool') return v ? 'Sí' : 'No'
   if (c.type === 'num') return hidden.value && c.sensitive ? MASK : v.toLocaleString('es-AR', { maximumFractionDigits: 6 })
   if (c.type === 'date') { const s = String(v); return fmtDate(s.slice(0, 10)) + (s.length > 10 ? ' ' + s.slice(11, 16) : '') }
@@ -85,7 +86,7 @@ const exportCsv = () => downloadCsv(`${props.name}.csv`, visible.value.map((c) =
       <div class="table-wrap" v-if="filtered.length">
         <table class="dense sortable">
           <thead><tr><th v-for="c in visible" :key="c.key" :class="{ r: c.type === 'num' }" @click="sortBy(c.key)">{{ c.label }}<i v-if="sortKey === c.key">{{ dir > 0 ? ' ▲' : ' ▼' }}</i></th></tr></thead>
-          <tbody><tr v-for="(r, i) in view" :key="i"><td v-for="c in visible" :key="c.key" :class="[{ r: c.type === 'num' }, c.type === 'num' ? 'num' : '', c.type === 'text' && fmt(c, r[c.key]).length > 60 ? 'long' : '']" :title="c.type === 'text' ? txt(r[c.key]) : ''">{{ fmt(c, r[c.key]) }}</td></tr></tbody>
+          <tbody><tr v-for="(r, i) in view" :key="i"><td v-for="c in visible" :key="c.key" :class="[{ r: c.type === 'num' }, c.type === 'num' ? 'num' : '', c.type === 'text' && fmt(c, r[c.key], r).length > 60 ? 'long' : '']" :title="c.type === 'text' ? txt(r[c.key]) : ''">{{ fmt(c, r[c.key]) }}</td></tr></tbody>
         </table>
       </div>
       <p v-else class="empty">Ningún registro coincide con la búsqueda.</p>

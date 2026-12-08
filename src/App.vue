@@ -16,7 +16,7 @@ onBeforeUnmount(() => document.removeEventListener('click', closeMore))
 watch(() => route.path, () => { moreOpen.value = false })
 // [ruta, nombre, icono, etiqueta corta, principal]. En el celular, las no principales van detrás de «Más».
 const NAV = [['/', 'Panel general', 'home', 'Panel', true], ['/posiciones', 'Posiciones abiertas', 'wallet', 'Posic.', true], ['/operaciones', 'Operaciones', 'swap', 'Ops.', true],
-  ['/activos', 'Activos', 'bars', 'Activos', true], ['/cauciones', 'Cauciones', 'coin', 'Cauc.', true], ['/datos', 'Datos de la base', 'db', 'Datos'],
+  ['/activos', 'Activos', 'bars', 'Activos', true], ['/cauciones', 'Cauciones', 'coin', 'Cauc.', true], ['/capital', 'Evolución del capital', 'trend', 'Capital'], ['/seguimiento', 'Alertas y watchlist', 'bell', 'Alertas'], ['/datos', 'Datos de la base', 'db', 'Datos'],
   ['/estadisticas', 'Estadísticas', 'pie', 'Métricas'], ['/calendario', 'Calendario', 'cal', 'Calend.'], ['/comparar', 'Comparar períodos', 'cmp', 'Comparar']]
 const primary = NAV.filter((n) => n[4]), secondary = NAV.filter((n) => !n[4])
 const secondaryActive = computed(() => secondary.some((n) => route.path === n[0]))

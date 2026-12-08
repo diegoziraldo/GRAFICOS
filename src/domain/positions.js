@@ -68,3 +68,10 @@ export function positionTotals(rows, ccl) {
 // Búsqueda: acepta varios activos separados por coma, espacio o punto y coma ("aapl, nvda").
 export const parseQuery = (q) => String(q ?? '').toUpperCase().split(/[\s,;]+/).filter(Boolean)
 export const matchesQuery = (ticker, terms) => !terms.length || terms.some((t) => String(ticker).toUpperCase().includes(t))
+
+// Sector de cada activo: el más usado en tus operaciones (ignora "General").
+export function sectorMapFromTrades(trades) {
+  const c = new Map()
+  for (const t of trades) { if (!t.sector || t.sector === 'General') continue; const m = c.get(t.ticker) || new Map(); m.set(t.sector, (m.get(t.sector) || 0) + 1); c.set(t.ticker, m) }
+  return new Map([...c].map(([tk, m]) => [tk, [...m].sort((a, b) => b[1] - a[1])[0][0]]))
+}

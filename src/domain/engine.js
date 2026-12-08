@@ -14,6 +14,14 @@ export function buildLedger(trades) {
   const pos = new Map()
   const events = []
   const anomalies = []
+  // Línea de tiempo del capital a costo: estado de las posiciones abiertas al cierre de cada día con
+  // operaciones. Cada entrada: [cartera, ticker, tipo, costo ARS, costo USD (null si falta algún CCL)].
+  const snaps = new Map()
+  const snap = (date) => {
+    const arr = []
+    for (const q of pos.values()) if (q.qty > 0) arr.push([q.portfolioId ?? null, q.ticker, q.assetType, q.cost, q.usdTainted ? null : q.costUSD])
+    snaps.set(date, arr)
+  }
 
   for (const t of trades) {
     const k = posKey(t)
@@ -60,6 +68,7 @@ export function buildLedger(trades) {
       p.qty = r6(p.qty - q)
       if (p.qty === 0) { p.cost = 0; p.costUSD = 0; p.usdTainted = false; p.openDate = null }
     }
+    snap(t.date)
   }
 
   const open = [...pos.values()]
@@ -69,7 +78,7 @@ export function buildLedger(trades) {
       qty: p.qty, avgCost: p.cost / p.qty, invested: p.cost,
       investedUSD: p.usdTainted ? null : p.costUSD, openDate: p.openDate,
     }))
-  return { events, open, anomalies }
+  return { events, open, anomalies, timeline: [...snaps].map(([date, positions]) => ({ date, positions })) }
 }
 
 // Valor de un evento en la moneda pedida (null = no calculable).
