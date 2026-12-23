@@ -75,3 +75,35 @@ export function sectorMapFromTrades(trades) {
   for (const t of trades) { if (!t.sector || t.sector === 'General') continue; const m = c.get(t.ticker) || new Map(); m.set(t.sector, (m.get(t.sector) || 0) + 1); c.set(t.ticker, m) }
   return new Map([...c].map(([tk, m]) => [tk, [...m].sort((a, b) => b[1] - a[1])[0][0]]))
 }
+
+// Resumen en las DOS monedas, para el mismo conjunto de posiciones.
+//  · invested: capital puesto a costo en TODAS las posiciones (no requiere precio ni CCL de hoy). En USD cuenta las
+//    posiciones con CCL en todas sus compras.
+//  · valued: posiciones con precio de hoy + CCL de hoy + CCL de compra. Valor, resultado y rendimiento de pesos y de
+//    dólares salen de ESTE MISMO conjunto, así se pueden comparar entre sí.
+//  · Relación exacta: (1 + rend. USD) = (1 + rend. ARS) × CCL de compra ÷ CCL de hoy.
+export function dualTotals(rows, ccl) {
+  const sum = (a, k) => a.reduce((x, r) => x + r[k], 0)
+  const withCcl = rows.filter((r) => r.investedUSD > 0)
+  const full = rows.filter((r) => r.hasUSD)
+  const investedARS = sum(rows, 'invested'), investedUSD = sum(withCcl, 'investedUSD')
+  const vInvARS = sum(full, 'invested'), vInvUSD = sum(full, 'investedUSD'), vValARS = sum(full, 'valueARS'), vValUSD = sum(full, 'valueUSD')
+  const cclBuy = vInvUSD > 0 ? vInvARS / vInvUSD : null
+  const best = (key, list) => { const r = [...list].filter((x) => x[key] != null).sort((a, b) => b[key] - a[key]); return { best: r[0] ?? null, worst: r.length > 1 ? r[r.length - 1] : null } }
+  const wd = rows.filter((r) => r.daysOpen != null), wInv = sum(wd, 'invested')
+  return {
+    count: rows.length,
+    invested: { ars: investedARS, usd: investedUSD, usdCount: withCcl.length, usdComplete: withCcl.length === rows.length, cclBuy: investedUSD > 0 ? sum(withCcl, 'invested') / investedUSD : null },
+    valued: {
+      count: full.length, share: investedARS > 0 ? vInvARS / investedARS : null,
+      investedARS: vInvARS, investedUSD: vInvUSD, valueARS: vValARS, valueUSD: vValUSD,
+      pnlARS: vValARS - vInvARS, pnlUSD: vValUSD - vInvUSD,
+      pctARS: vInvARS > 0 ? vValARS / vInvARS - 1 : null, pctUSD: vInvUSD > 0 ? vValUSD / vInvUSD - 1 : null,
+    },
+    fx: { cclBuy, ccl: ccl > 0 ? ccl : null, move: cclBuy && ccl > 0 ? ccl / cclBuy - 1 : null },
+    usd: best('pctUSD', full), ars: best('pctARS', rows.filter((r) => r.price != null)),
+    noPrice: rows.filter((r) => r.price == null).map((r) => r.ticker),
+    noBuyCcl: rows.filter((r) => !(r.investedUSD > 0)).map((r) => r.ticker),
+    avgDays: wInv > 0 ? wd.reduce((a, r) => a + r.daysOpen * r.invested, 0) / wInv : null,
+  }
+}

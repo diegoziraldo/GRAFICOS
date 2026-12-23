@@ -46,7 +46,9 @@ Pantalla **Cauciones** (y resumen en el Panel) sobre la tabla `cauciones` de tu 
 - En el Panel, «Resultado total» suma el resultado de trading + intereses cobrados de cauciones, mostrando el desglose.
 - Con el botón *Importar archivo* podés cargar `cauciones.csv` (del backup) junto con `trades.csv` y `portfolios.csv`.
 
-## Posiciones abiertas (rendimiento en USD)
+## Posiciones abiertas (pesos y dólares)
+Toda la pantalla muestra **las dos monedas lado a lado**: tarjetas En pesos / En dólares (invertido, valor actual, resultado no realizado y rendimiento), el **efecto del dólar** (CCL promedio de compra, CCL de hoy y su movimiento), un gráfico con el rendimiento de cada posición en pesos y en dólares, y una tabla donde cada celda muestra pesos arriba y dólares abajo.
+- **Invertido** cuenta TODAS las posiciones abiertas (no necesita precio de hoy). **Valor, resultado y rendimiento** se calculan solo sobre las posiciones con precio, CCL de hoy y CCL de compra, y pesos y dólares usan *las mismas posiciones* para poder compararse. Relación exacta: (1 + rend. USD) = (1 + rend. ARS) × CCL de compra ÷ CCL de hoy.
 Pantalla **Posiciones** (por defecto solo CEDEARs; también Acciones AR o Todos; por cartera o consolidado por activo). Muestra el **sector** de cada activo, la **exposición por sector y por cartera** (% del valor actual en USD) y exporta la tabla a CSV. La cartera se elige en la barra superior. Tiene **lupa** para buscar activos (uno o varios separados por coma, ej. `aapl, nvda`; la tecla `/` enfoca el buscador y `Esc` lo limpia) ; los totales, los gráficos y la tabla se recalculan con lo filtrado.
 - **Costo en USD**: cada compra con su propio CCL (el cargado en la operación) más comisiones.
 - **Valor en USD** = cantidad × precio de hoy en ARS ÷ CCL de hoy (lo que obtendrías vendiendo hoy y pasando a dólares, sin comisión de venta). Rendimiento = (valor − costo) ÷ costo.

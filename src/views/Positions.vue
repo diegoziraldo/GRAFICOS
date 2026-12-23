@@ -2,7 +2,7 @@
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useDesk } from '../composables/useDesk.js'
 import { usePrices } from '../composables/usePrices.js'
-import { consolidateByTicker, valuePositions, positionTotals, parseQuery, matchesQuery, sectorMapFromTrades } from '../domain/positions.js'
+import { consolidateByTicker, valuePositions, dualTotals, parseQuery, matchesQuery, sectorMapFromTrades } from '../domain/positions.js'
 import { iso } from '../domain/periods.js'
 import { money, signedMoney, pct, plainPct, num, qty, date, tone } from '../domain/format.js'
 import { downloadCsv } from '../domain/csv.js'
@@ -34,8 +34,13 @@ const cclValue = computed(() => P.ccl.value?.value ?? null)
 const sectorMap = computed(() => sectorMapFromTrades(trades.value))
 const sectorOf = (tk) => sectorMap.value.get(tk) ?? 'Sin sector'
 const withSector = (rs) => rs.map((r) => ({ ...r, sector: sectorOf(r.ticker) }))
-const rows = computed(() => withSector(valuePositions(list.value, P.priceOf, cclValue.value, today)))
-const totals = computed(() => positionTotals(rows.value, cclValue.value))
+const rows = computed(() => withSector(valuePositions(list.value, P.priceOf, cclValue.value, today)).map((r) => ({ ...r, pf: pfText(r) })))
+const D = computed(() => dualTotals(rows.value, cclValue.value))
+const fxText = computed(() => {
+  const v = D.value.valued, m = D.value.fx.move
+  if (!v.count || m == null) return ''
+  return `Entre tus compras y hoy el dólar CCL se movió ${pct(m, 1)}: por eso, sobre las ${v.count} posiciones valuadas, rendís ${pct(v.pctARS)} en pesos y ${pct(v.pctUSD)} en dólares. ` + (m > 0 ? 'El dólar subió: una parte de lo que ganás en pesos no es ganancia real en dólares.' : m < 0 ? 'El dólar bajó: tu rendimiento en dólares es mayor que en pesos.' : '')
+})
 
 const sorted = computed(() => [...rows.value].sort((a, b) => {
   const x = a[sortKey.value], y = b[sortKey.value]
@@ -66,59 +71,65 @@ onMounted(() => {
 
 onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 
-const chartRows = computed(() => rows.value.filter((r) => r.pctUSD != null).sort((a, b) => b.pctUSD - a.pctUSD))
-const chartHeight = computed(() => Math.max(170, chartRows.value.length * 26 + 56))
-const barCfg = computed(() => {
+const BLUE = '#4d83ff', AMBER = '#f0b429' // azul = pesos, amarillo = dólares (en todo el gráfico)
+
+// Cuánto se movió cada posición: pesos vs. dólares.
+const chartRows = computed(() => rows.value.filter((r) => r.pctARS != null).sort((a, b) => (b.pctUSD ?? b.pctARS) - (a.pctUSD ?? a.pctARS)))
+const chartHeight = computed(() => Math.max(200, chartRows.value.length * 34 + 70))
+const dualCfg = computed(() => {
+  const L = chartRows.value
   const o = baseOptions('USD')
   o.indexAxis = 'y'
   o.interaction = { mode: 'nearest', axis: 'y', intersect: false }
-  o.scales = {
-    x: { ticks: { callback: (v) => `${(v * 100).toFixed(0)}%` } },
-    y: { grid: { display: false }, ticks: { autoSkip: false } },
-  }
+  o.scales = { x: { ticks: { callback: (v) => `${(v * 100).toFixed(0)}%` } }, y: { grid: { display: false }, ticks: { autoSkip: false } } }
+  o.plugins.legend = { display: true, labels: { usePointStyle: true, boxWidth: 8 } }
   o.plugins.tooltip.callbacks = {
-    title: (it) => rowLabel(chartRows.value[it[0].dataIndex]),
-    label: (c) => ` Rendimiento en USD: ${pct(c.parsed.x)}`,
-    afterLabel: (c) => { const r = chartRows.value[c.dataIndex]; return [`Resultado: ${signedMoney(r.pnlUSD, 'USD')}`, `Invertido: ${money(r.investedUSD, 'USD')} → Valor: ${money(r.valueUSD, 'USD')}`] },
+    title: (it) => rowLabel(L[it[0].dataIndex]),
+    label: (c) => { const r = L[c.dataIndex]; return c.datasetIndex === 0 ? ` En pesos: ${pct(r.pctARS)} (${signedMoney(r.pnlARS, 'ARS')})` : ` En dólares: ${r.pctUSD == null ? 'sin dato' : `${pct(r.pctUSD)} (${signedMoney(r.pnlUSD, 'USD')})`}` },
+    afterBody: (it) => { const r = L[it[0].dataIndex]; return [`Invertido: ${money(r.invested, 'ARS')} · ${r.investedUSD != null ? money(r.investedUSD, 'USD') : 'sin CCL de compra'}`, `Dólar CCL: ${r.cclBuy ? num(r.cclBuy, 0) : '—'} → ${cclValue.value ? num(cclValue.value, 0) : '—'}`] },
   }
-  return { type: 'bar', data: { labels: chartRows.value.map(rowLabel), datasets: [{ data: chartRows.value.map((r) => r.pctUSD), backgroundColor: chartRows.value.map((r) => (r.pctUSD >= 0 ? C.gain : C.loss)), borderRadius: 2 }] }, options: o }
+  return { type: 'bar', data: { labels: L.map(rowLabel), datasets: [
+    { label: 'En pesos (ARS)', data: L.map((r) => r.pctARS), backgroundColor: BLUE, borderRadius: 2 },
+    { label: 'En dólares (USD)', data: L.map((r) => r.pctUSD), backgroundColor: AMBER, borderRadius: 2 },
+  ] }, options: o }
 })
 
-// Exposición: % del valor actual en USD (solo posiciones con precio y CCL de hoy), siempre sobre posiciones por cartera.
+// Exposición: % del valor actual (solo posiciones con precio y CCL de hoy), siempre sobre posiciones por cartera.
 const posRows = computed(() => withSector(valuePositions(base.value, P.priceOf, cclValue.value, today)))
 function expo(keyFn) {
   const m = new Map(); let tot = 0
-  for (const r of posRows.value) { if (r.valueUSD == null) continue; const k = keyFn(r); m.set(k, (m.get(k) || 0) + r.valueUSD); tot += r.valueUSD }
-  return [...m].map(([k, v]) => ({ k, v, pct: tot > 0 ? v / tot : 0 })).sort((a, b) => b.v - a.v)
+  for (const r of posRows.value) { if (r.valueUSD == null) continue; const k = keyFn(r); const g = m.get(k) || { usd: 0, ars: 0 }; g.usd += r.valueUSD; g.ars += r.valueARS; m.set(k, g); tot += r.valueUSD }
+  return [...m].map(([k, g]) => ({ k, v: g.usd, ars: g.ars, pct: tot > 0 ? g.usd / tot : 0 })).sort((a, b) => b.v - a.v)
 }
 const bySector = computed(() => expo((r) => r.sector))
 const byPf = computed(() => expo((r) => portfolioName(r.portfolioId)))
 const expoCfg = (list) => {
   const o = baseOptions('USD'); o.indexAxis = 'y'
   o.scales = { x: { ticks: { callback: (v) => `${(v * 100).toFixed(0)}%` } }, y: { grid: { display: false }, ticks: { autoSkip: false } } }
-  o.plugins.tooltip.callbacks = { label: (c) => ` ${plainPct(list[c.dataIndex].pct)} del valor actual`, afterLabel: (c) => [`Valor: ${money(list[c.dataIndex].v, 'USD')}`] }
+  o.plugins.tooltip.callbacks = { label: (c) => ` ${plainPct(list[c.dataIndex].pct)} del valor actual`, afterLabel: (c) => [`En dólares: ${money(list[c.dataIndex].v, 'USD')}`, `En pesos: ${money(list[c.dataIndex].ars, 'ARS')}`] }
   return { type: 'bar', data: { labels: list.map((x) => x.k), datasets: [{ data: list.map((x) => x.pct), backgroundColor: C.accent, borderRadius: 2 }] }, options: o }
 }
 const sectorCfg = computed(() => expoCfg(bySector.value)), pfCfg = computed(() => expoCfg(byPf.value))
 const expoH = (l) => Math.max(130, l.length * 30 + 50)
 
 function exportCsv() {
-  const r2 = (v) => (v == null ? '' : Math.round(v * 100) / 100)
+  const r2 = (v) => (v == null ? '' : Math.round(v * 100) / 100), p2 = (v) => (v == null ? '' : r2(v * 100))
   downloadCsv('posiciones_abiertas.csv',
-    ['Activo', 'Instrumento', 'Cartera', 'Sector', 'Cantidad', 'Costo prom. ARS', 'Precio hoy ARS', 'CCL compra', 'Invertido USD', 'Valor USD', 'Resultado USD', 'Rend. USD %', 'Resultado ARS', 'Rend. ARS %', 'Días abierta', 'Peso %'],
-    sorted.value.map((r) => [r.ticker, r.assetType, pfText(r), r.sector, r.qty, r2(r.avgCost), r.price ?? '', r2(r.cclBuy), r2(r.investedUSD), r2(r.valueUSD), r2(r.pnlUSD), r.pctUSD == null ? '' : r2(r.pctUSD * 100), r2(r.pnlARS), r.pctARS == null ? '' : r2(r.pctARS * 100), r.daysOpen ?? '', r.weight == null ? '' : r2(r.weight * 100)]))
+    ['Activo', 'Instrumento', 'Cartera', 'Sector', 'Cantidad', 'Costo prom. ARS', 'Precio hoy ARS', 'Invertido ARS', 'Valor ARS', 'Resultado ARS', 'Rend. ARS %', 'CCL compra', 'Invertido USD', 'Valor USD', 'Resultado USD', 'Rend. USD %', 'Días abierta', 'Peso %'],
+    sorted.value.map((r) => [r.ticker, r.assetType, r.pf, r.sector, r.qty, r2(r.avgCost), r.price ?? '', r2(r.invested), r2(r.valueARS), r2(r.pnlARS), p2(r.pctARS), r2(r.cclBuy), r2(r.investedUSD), r2(r.valueUSD), r2(r.pnlUSD), p2(r.pctUSD), r.daysOpen ?? '', p2(r.weight)]))
 }
 
-const COLS = [['ticker', 'Activo', 'l'], ['pf', 'Cartera', 'l'], ['sector', 'Sector', 'l'], ['qty', 'Cantidad'], ['avgCost', 'Costo prom. ARS'], ['price', 'Precio hoy ARS'], ['cclBuy', 'CCL compra'],
-  ['investedUSD', 'Invertido USD'], ['valueUSD', 'Valor USD'], ['pnlUSD', 'Resultado USD'], ['pctUSD', 'Rend. USD'], ['pnlARS', 'Resultado ARS'], ['pctARS', 'Rend. ARS'], ['daysOpen', 'Días abierta'], ['weight', 'Peso']]
+// Cada medida muestra pesos y dólares en la misma celda (uno debajo del otro).
+const PAIRS = [{ label: 'Invertido', ars: 'invested', usd: 'investedUSD' }, { label: 'Valor actual', ars: 'valueARS', usd: 'valueUSD' }, { label: 'Resultado', ars: 'pnlARS', usd: 'pnlUSD' }, { label: 'Rend.', ars: 'pctARS', usd: 'pctUSD' }]
+const ind = (k) => (sortKey.value === k ? (dir.value > 0 ? ' ▲' : ' ▼') : '')
 </script>
 
 <template>
   <div>
     <p class="note pad">Estado de tus posiciones <b>a hoy</b>: no depende del período de la barra superior. Tu base no guarda cotizaciones, así que los precios se piden a data912 (con demora) y se guardan solo en este navegador.</p>
     <details class="how">
-      <summary>Cómo se calcula el rendimiento en dólares</summary>
-      <p><b>Costo en USD:</b> cada compra convertida con su propio CCL (el cargado en la operación), más comisiones. <b>Valor en USD:</b> cantidad × precio de hoy en ARS ÷ CCL de hoy; es lo que obtendrías vendiendo hoy y pasando a dólares, sin comisión de venta. <b>Rendimiento</b> = (valor − costo) ÷ costo. Si el dólar subió desde tus compras, rendís más en pesos que en dólares. Los totales en USD incluyen solo las posiciones con precio, con CCL de hoy y con CCL en todas sus compras.</p>
+      <summary>Cómo se calcula (pesos y dólares)</summary>
+      <p><b>Invertido (a costo):</b> lo que pagaste por cada posición abierta, con comisiones. En pesos es el importe de tus compras; en dólares, cada compra convertida con su propio CCL (el cargado en la operación). <b>Valor actual:</b> cantidad × precio de hoy en pesos, y ese importe ÷ CCL de hoy en dólares (lo que obtendrías vendiendo hoy y pasando a dólares, sin comisión de venta). <b>Resultado y rendimiento</b> = valor − invertido, y ÷ invertido. Valor y resultado se calculan solo sobre las posiciones con precio, CCL de hoy y CCL de compra, y pesos y dólares usan <b>las mismas posiciones</b>, así se pueden comparar. Entre ambos rendimientos vale: (1 + rend. USD) = (1 + rend. ARS) × CCL de compra ÷ CCL de hoy.</p>
     </details>
 
     <Panel title="Cotizaciones de hoy">
@@ -160,68 +171,108 @@ const COLS = [['ticker', 'Activo', 'l'], ['pf', 'Cartera', 'l'], ['sector', 'Sec
 
     <p v-if="!rows.length" class="empty">{{ filtering ? 'Ninguna posición coincide con la búsqueda.' : 'No hay posiciones abiertas con los filtros actuales.' }}<br /><button v-if="filtering" class="ghost" style="margin-top:10px" @click="clearFilters">Limpiar filtros</button></p>
     <template v-else>
-      <p v-if="!cclValue" class="warn">Falta el dólar CCL de hoy: cargalo arriba o tocá «Actualizar cotizaciones». Sin él no se puede calcular el valor en dólares (el rendimiento en pesos sí se muestra).</p>
-      <p v-if="totals.noPrice.length" class="warn">Sin precio de hoy: {{ totals.noPrice.join(', ') }}. Cargalo a mano en la tabla; mientras tanto no entra en los totales.</p>
-      <p v-if="totals.noBuyCcl.length" class="warn">Sin CCL en alguna compra de: {{ totals.noBuyCcl.join(', ') }}. No se puede calcular su costo en dólares, así que se muestra solo en pesos.</p>
+      <p v-if="!cclValue" class="warn">Falta el dólar CCL de hoy: cargalo arriba o tocá «Actualizar cotizaciones». Sin él no se puede calcular el valor ni el rendimiento en dólares (el capital invertido y el valor en pesos sí se muestran).</p>
+      <p v-if="D.noPrice.length" class="warn">Sin precio de hoy: {{ D.noPrice.join(', ') }}. Su capital cuenta como invertido, pero no entra en valor ni resultado hasta que cargues el precio a mano en la tabla.</p>
+      <p v-if="D.noBuyCcl.length" class="warn">Sin CCL en alguna compra de: {{ D.noBuyCcl.join(', ') }}. Su costo en dólares no se puede calcular: figura solo en pesos y no entra en los totales en USD.</p>
 
-      <div class="kpi-grid k4">
-        <KpiCard label="Invertido (USD, a costo)" :value="money(totals.investedUSD, 'USD')" :sub="`${totals.usdOk} de ${totals.count} posiciones valuadas`" help="Costo de adquisición en USD: cada compra convertida con su propio CCL, más comisiones. Solo posiciones con precio y CCL." />
-        <KpiCard label="Valor actual (USD)" :value="money(totals.valueUSD, 'USD')" help="Cantidad × precio de hoy en ARS ÷ CCL de hoy, sobre las mismas posiciones." />
-        <KpiCard label="Resultado no realizado (USD)" :value="signedMoney(totals.pnlUSD, 'USD')" :tone="totals.usdOk ? tone(totals.pnlUSD) : ''" :sub="totals.usdOk ? pct(totals.pctUSD) + ' sobre lo invertido' : 'Sin posiciones valuadas'" help="Valor actual − invertido, en dólares. No incluye la comisión de venta." />
-        <KpiCard label="Rendimiento en USD" :value="totals.usdOk ? pct(totals.pctUSD) : '—'" :tone="totals.usdOk ? tone(totals.pctUSD) : ''" :sub="totals.priced ? 'En pesos: ' + pct(totals.pctARS) : ''" help="Resultado ÷ invertido. Si el dólar subió desde tus compras, el rendimiento en pesos supera al de dólares." />
-        <KpiCard label="Resultado en pesos (ARS)" :value="totals.priced ? signedMoney(totals.pnlARS, 'ARS') : '—'" :tone="totals.priced ? tone(totals.pnlARS) : ''" :sub="totals.priced ? `${totals.priced} posición(es) con precio` : ''" help="Valor actual − costo en ARS, de las posiciones con precio." />
-        <KpiCard label="CCL de compra vs. hoy" :value="totals.cclBuyAvg ? num(totals.cclBuyAvg, 0) : '—'" :sub="cclValue && totals.cclBuyAvg ? `Hoy ${num(cclValue, 0)} (${pct(totals.cclVsBuy, 1)})` : 'Falta el CCL de hoy'" help="CCL efectivo promedio de tus compras abiertas (ponderado por capital) frente al de hoy." />
-        <KpiCard label="Mejor / peor posición (USD)" :value="totals.best ? `${totals.best.ticker} ${pct(totals.best.pctUSD, 1)}` : '—'" :sub="totals.worst ? `Peor: ${totals.worst.ticker} ${pct(totals.worst.pctUSD, 1)}` : ''" :tone="totals.best ? tone(totals.best.pctUSD) : ''" help="Rendimiento en USD más alto y más bajo entre las posiciones valuadas." />
-        <KpiCard label="Antigüedad promedio" :value="totals.avgDays != null ? num(totals.avgDays, 0) + ' días' : '—'" help="Días desde que se abrió cada posición, ponderado por capital invertido." />
+      <div class="dual">
+        <section class="cur-card ars">
+          <h3>En pesos <small>ARS</small></h3>
+          <dl>
+            <div><dt>Invertido (a costo)</dt><dd class="num">{{ money(D.invested.ars, 'ARS') }}</dd><small class="s">{{ D.count }} posición(es)</small></div>
+            <div><dt>Valor actual</dt><dd class="num">{{ D.valued.count ? money(D.valued.valueARS, 'ARS') : '—' }}</dd><small class="s">valuadas {{ D.valued.count }} de {{ D.count }} · {{ plainPct(D.valued.share) }} del capital</small></div>
+            <div><dt>Resultado no realizado</dt><dd class="num" :class="tone(D.valued.pnlARS)">{{ D.valued.count ? signedMoney(D.valued.pnlARS, 'ARS') : '—' }}</dd><small class="s">sobre {{ D.valued.count ? money(D.valued.investedARS, 'ARS') : '—' }} invertidos</small></div>
+            <div><dt>Rendimiento</dt><dd class="num" :class="tone(D.valued.pctARS)">{{ D.valued.count ? pct(D.valued.pctARS) : '—' }}</dd><small class="s">en pesos</small></div>
+          </dl>
+        </section>
+        <section class="cur-card usd">
+          <h3>En dólares <small>USD</small></h3>
+          <dl>
+            <div><dt>Invertido (a costo)</dt><dd class="num">{{ money(D.invested.usd, 'USD') }}</dd><small class="s">{{ D.invested.usdComplete ? `${D.count} posición(es)` : `${D.invested.usdCount} de ${D.count} con CCL de compra` }}</small></div>
+            <div><dt>Valor actual</dt><dd class="num">{{ D.valued.count ? money(D.valued.valueUSD, 'USD') : '—' }}</dd><small class="s">al CCL de hoy {{ D.fx.ccl ? num(D.fx.ccl, 0) : '—' }}</small></div>
+            <div><dt>Resultado no realizado</dt><dd class="num" :class="tone(D.valued.pnlUSD)">{{ D.valued.count ? signedMoney(D.valued.pnlUSD, 'USD') : '—' }}</dd><small class="s">sobre {{ D.valued.count ? money(D.valued.investedUSD, 'USD') : '—' }} invertidos</small></div>
+            <div><dt>Rendimiento</dt><dd class="num" :class="tone(D.valued.pctUSD)">{{ D.valued.count ? pct(D.valued.pctUSD) : '—' }}</dd><small class="s">en dólares</small></div>
+          </dl>
+        </section>
       </div>
 
-      <Panel title="Rendimiento en USD por posición" note="Cada barra es lo que va ganando o perdiendo cada posición en dólares, sobre lo que invertiste en ella.">
-        <ChartCanvas v-if="chartRows.length" :config="barCfg" :height="chartHeight" />
-        <p v-else class="empty">Cargá el CCL de hoy y los precios para ver el rendimiento en dólares.</p>
+      <div class="fx-strip">
+        <div><span>Dólar CCL promedio de tus compras</span><b class="num">{{ D.fx.cclBuy ? num(D.fx.cclBuy, 0) : '—' }}</b></div>
+        <div><span>Dólar CCL de hoy</span><b class="num">{{ D.fx.ccl ? num(D.fx.ccl, 0) : '—' }}</b></div>
+        <div><span>Movimiento del dólar</span><b class="num">{{ D.fx.move == null ? '—' : pct(D.fx.move, 1) }}</b></div>
+        <p v-if="fxText">{{ fxText }}</p>
+      </div>
+
+      <div class="kpi-grid k4">
+        <KpiCard label="Mejor / peor posición (USD)" :value="D.usd.best ? `${D.usd.best.ticker} ${pct(D.usd.best.pctUSD, 1)}` : '—'" :sub="D.usd.worst ? `Peor: ${D.usd.worst.ticker} ${pct(D.usd.worst.pctUSD, 1)}` : ''" :tone="D.usd.best ? tone(D.usd.best.pctUSD) : ''" help="Rendimiento en dólares más alto y más bajo entre las posiciones valuadas." />
+        <KpiCard label="Mejor / peor posición (pesos)" :value="D.ars.best ? `${D.ars.best.ticker} ${pct(D.ars.best.pctARS, 1)}` : '—'" :sub="D.ars.worst ? `Peor: ${D.ars.worst.ticker} ${pct(D.ars.worst.pctARS, 1)}` : ''" :tone="D.ars.best ? tone(D.ars.best.pctARS) : ''" help="Rendimiento en pesos más alto y más bajo entre las posiciones con precio. Puede no coincidir con el de dólares porque cada compra tuvo un CCL distinto." />
+        <KpiCard label="Antigüedad promedio" :value="D.avgDays != null ? num(D.avgDays, 0) + ' días' : '—'" help="Días desde que se abrió cada posición, ponderado por capital invertido." />
+        <KpiCard label="Posiciones valuadas" :value="`${D.valued.count} de ${D.count}`" :sub="`${plainPct(D.valued.share)} del capital invertido`" help="Tienen precio de hoy, CCL de hoy y CCL en todas sus compras. Valor, resultado y rendimiento salen solo de estas." />
+      </div>
+
+      <Panel title="Cuánto se movió cada posición: pesos vs. dólares" note="Cada par de barras es la misma posición: azul = rendimiento en pesos, amarillo = rendimiento en dólares. La diferencia entre las dos es lo que se movió el dólar entre tu compra y hoy.">
+        <ChartCanvas v-if="chartRows.length" :config="dualCfg" :height="chartHeight" />
+        <p v-else class="empty">Cargá los precios de hoy para ver el rendimiento de cada posición.</p>
       </Panel>
 
       <div class="grid-2">
-        <Panel title="Exposición por sector" note="Qué parte del valor actual en USD está en cada sector.">
+        <Panel title="Exposición por sector" note="Qué parte del valor actual está en cada sector (el porcentaje es el mismo en pesos y en dólares).">
           <ChartCanvas v-if="bySector.length" :config="sectorCfg" :height="expoH(bySector)" /><p v-else class="empty">Necesita precio y CCL de hoy.</p>
         </Panel>
-        <Panel title="Exposición por cartera" note="Qué parte del valor actual en USD está en cada cartera.">
+        <Panel title="Exposición por cartera" note="Qué parte del valor actual está en cada cartera.">
           <ChartCanvas v-if="byPf.length" :config="pfCfg" :height="expoH(byPf)" /><p v-else class="empty">Necesita precio y CCL de hoy.</p>
         </Panel>
       </div>
 
-      <Panel :title="`Posiciones abiertas (${rows.length})`" note="Tocá un encabezado para ordenar. El precio de hoy se puede editar: lo que escribís tiene prioridad sobre el automático (punto amarillo; verde = automático).">
+      <Panel :title="`Posiciones abiertas (${rows.length})`" note="En cada celda, arriba pesos y abajo dólares. Tocá un encabezado para ordenar (en las columnas dobles, $ ordena por pesos y US$ por dólares). El precio de hoy se puede editar: lo que escribís tiene prioridad sobre el automático (punto amarillo; verde = automático).">
         <template #actions><button class="ghost" @click="exportCsv">Exportar CSV</button></template>
         <div class="table-wrap">
-          <table class="dense sortable">
-            <thead><tr><th v-for="c in COLS" :key="c[0]" :class="{ r: c[2] !== 'l' }" @click="sortBy(c[0])">{{ c[1] }}<i v-if="sortKey === c[0]">{{ dir > 0 ? ' ▲' : ' ▼' }}</i></th></tr></thead>
+          <table class="dense sortable pos-table">
+            <thead><tr>
+              <th class="stk" @click="sortBy('ticker')">Activo{{ ind('ticker') }}</th>
+              <th @click="sortBy('pf')">Cartera{{ ind('pf') }}</th>
+              <th @click="sortBy('sector')">Sector{{ ind('sector') }}</th>
+              <th class="r" @click="sortBy('qty')">Cantidad{{ ind('qty') }}</th>
+              <th class="r" @click="sortBy('price')">Precio hoy ARS{{ ind('price') }}</th>
+              <th v-for="c in PAIRS" :key="c.label" class="r pair-h" @click="sortBy(c.ars)">{{ c.label }}
+                <span class="sorts" title="Ordenar por pesos o por dólares"><button type="button" :class="{ on: sortKey === c.ars }" @click.stop="sortBy(c.ars)">$</button><button type="button" :class="{ on: sortKey === c.usd }" @click.stop="sortBy(c.usd)">US$</button></span></th>
+              <th class="r" @click="sortBy('cclBuy')">CCL compra{{ ind('cclBuy') }}</th>
+              <th class="r" @click="sortBy('daysOpen')">Días{{ ind('daysOpen') }}</th>
+              <th class="r" @click="sortBy('weight')">Peso{{ ind('weight') }}</th>
+            </tr></thead>
             <tbody>
               <tr v-for="r in sorted" :key="r.key">
-                <td><router-link :to="`/activos/${r.ticker}`">{{ r.ticker }}</router-link><small class="sub blk">{{ r.assetType === 'CEDEAR' ? 'CEDEAR' : 'Acción AR' }}</small></td>
-                <td>{{ pfText(r) }}</td>
+                <td class="stk"><router-link :to="`/activos/${r.ticker}`">{{ r.ticker }}</router-link><small class="sub blk">{{ r.assetType === 'CEDEAR' ? 'CEDEAR' : 'Acción AR' }}</small></td>
+                <td>{{ r.pf }}</td>
                 <td>{{ r.sector }}</td>
                 <td class="r num">{{ qty(r.qty) }}</td>
-                <td class="r num">{{ money(r.avgCost) }}</td>
                 <td class="r"><span class="px-cell"><i v-if="srcOf(r.ticker)" class="src-dot" :class="srcOf(r.ticker)" :title="srcOf(r.ticker) === 'manual' ? 'Cargado a mano' : 'Automático (data912)'" />
                   <input class="px-input" :class="srcOf(r.ticker)" type="number" step="any" min="0" inputmode="decimal" :aria-label="`Precio de hoy de ${r.ticker}`" :value="r.price ?? ''" placeholder="—" @change="P.setManualPrice(r.ticker, $event.target.value)" />
                   <button v-if="srcOf(r.ticker) === 'manual'" class="x-btn" title="Quitar el precio manual" aria-label="Quitar el precio manual" @click="P.setManualPrice(r.ticker, '')">×</button></span></td>
+                <td class="r num pair"><span>{{ money(r.invested, 'ARS') }}</span><span>{{ r.investedUSD != null ? money(r.investedUSD, 'USD') : 'Sin CCL' }}</span></td>
+                <td class="r num pair"><span>{{ money(r.valueARS, 'ARS') }}</span><span>{{ money(r.valueUSD, 'USD') }}</span></td>
+                <td class="r num pair strong"><span :class="tone(r.pnlARS)">{{ signedMoney(r.pnlARS, 'ARS') }}</span><span :class="tone(r.pnlUSD)">{{ signedMoney(r.pnlUSD, 'USD') }}</span></td>
+                <td class="r num pair strong"><span :class="tone(r.pctARS)">{{ pct(r.pctARS) }}</span><span :class="tone(r.pctUSD)">{{ pct(r.pctUSD) }}</span></td>
                 <td class="r num">{{ r.cclBuy ? num(r.cclBuy, 0) : '—' }}</td>
-                <td class="r num">{{ r.investedUSD != null ? money(r.investedUSD, 'USD') : 'Sin CCL' }}</td>
-                <td class="r num">{{ money(r.valueUSD, 'USD') }}</td>
-                <td class="r num strong" :class="tone(r.pnlUSD)">{{ signedMoney(r.pnlUSD, 'USD') }}</td>
-                <td class="r num strong" :class="tone(r.pctUSD)">{{ pct(r.pctUSD) }}</td>
-                <td class="r num" :class="tone(r.pnlARS)">{{ signedMoney(r.pnlARS, 'ARS') }}</td>
-                <td class="r num" :class="tone(r.pctARS)">{{ pct(r.pctARS) }}</td>
                 <td class="r num">{{ r.daysOpen ?? '—' }}</td>
                 <td class="r num">{{ plainPct(r.weight) }}</td>
               </tr>
             </tbody>
-            <tfoot><tr>
-              <td colspan="7">Total ({{ totals.usdOk }} posiciones con precio y CCL)</td>
-              <td class="r num">{{ money(totals.investedUSD, 'USD') }}</td><td class="r num">{{ money(totals.valueUSD, 'USD') }}</td>
-              <td class="r num" :class="tone(totals.pnlUSD)">{{ totals.usdOk ? signedMoney(totals.pnlUSD, 'USD') : '—' }}</td><td class="r num" :class="tone(totals.pctUSD)">{{ totals.usdOk ? pct(totals.pctUSD) : '—' }}</td>
-              <td class="r num" :class="tone(totals.pnlARS)">{{ totals.priced ? signedMoney(totals.pnlARS, 'ARS') : '—' }}</td><td class="r num" :class="tone(totals.pctARS)">{{ totals.priced ? pct(totals.pctARS) : '—' }}</td>
-              <td colspan="2"></td>
-            </tr></tfoot>
+            <tfoot>
+              <tr>
+                <td colspan="5" class="stk-note">Total invertido ({{ D.count }} posiciones)</td>
+                <td class="r num pair"><span>{{ money(D.invested.ars, 'ARS') }}</span><span>{{ money(D.invested.usd, 'USD') }}</span></td><td colspan="3"></td>
+                <td class="r num">{{ D.invested.cclBuy ? num(D.invested.cclBuy, 0) : '—' }}</td><td colspan="2"></td>
+              </tr>
+              <tr>
+                <td colspan="5" class="stk-note">Total valuado ({{ D.valued.count }} de {{ D.count }} · {{ plainPct(D.valued.share) }} del capital)</td>
+                <td class="r num pair"><span>{{ D.valued.count ? money(D.valued.investedARS, 'ARS') : '—' }}</span><span>{{ D.valued.count ? money(D.valued.investedUSD, 'USD') : '—' }}</span></td>
+                <td class="r num pair"><span>{{ D.valued.count ? money(D.valued.valueARS, 'ARS') : '—' }}</span><span>{{ D.valued.count ? money(D.valued.valueUSD, 'USD') : '—' }}</span></td>
+                <td class="r num pair"><span :class="tone(D.valued.pnlARS)">{{ D.valued.count ? signedMoney(D.valued.pnlARS, 'ARS') : '—' }}</span><span :class="tone(D.valued.pnlUSD)">{{ D.valued.count ? signedMoney(D.valued.pnlUSD, 'USD') : '—' }}</span></td>
+                <td class="r num pair"><span :class="tone(D.valued.pctARS)">{{ D.valued.count ? pct(D.valued.pctARS) : '—' }}</span><span :class="tone(D.valued.pctUSD)">{{ D.valued.count ? pct(D.valued.pctUSD) : '—' }}</span></td>
+                <td class="r num">{{ D.fx.cclBuy ? num(D.fx.cclBuy, 0) : '—' }}</td><td colspan="2"></td>
+              </tr>
+            </tfoot>
           </table>
         </div>
       </Panel>

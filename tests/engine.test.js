@@ -465,3 +465,39 @@ describe('seguimiento: alertas, watchlist y checklist', () => {
     expect(r.watchRows[0]).toMatchObject({ held: 'Sí', priceARS: 22000 }); expect(r.watchRows[0].implied).toBe(484)
   })
 })
+
+import { dualTotals } from '../src/domain/positions.js'
+describe('resumen en pesos y en dólares', () => {
+  const o = buildLedger([
+    buy('2025-01-02', 'A', 10, 100, { ccl: 1000 }),                 // 1000 ARS · US$1,00
+    buy('2025-01-02', 'B', 10, 200, { ccl: 1250 }),                 // 2000 ARS · US$1,60
+    buy('2025-01-02', 'C', 10, 50),                                 // 500 ARS · sin CCL de compra
+    buy('2025-01-02', 'D', 10, 300, { ccl: 1000 }),                 // 3000 ARS · US$3,00 (sin precio hoy)
+  ]).open
+  const prices = { A: { price: 120 }, B: { price: 210 }, C: { price: 70 } }
+  const rows = valuePositions(o, (t) => prices[t], 1500, '2025-01-12')
+  const D = dualTotals(rows, 1500)
+  it('invertido cuenta TODAS las posiciones (aunque no tengan precio) y en USD las que tienen CCL', () => {
+    expect(D.invested.ars).toBeCloseTo(6500); expect(D.invested.usd).toBeCloseTo(5.6); expect(D.invested.usdCount).toBe(3); expect(D.invested.usdComplete).toBe(false)
+    expect(D.noPrice).toEqual(['D']); expect(D.noBuyCcl).toEqual(['C'])
+  })
+  it('valor, resultado y rendimiento: pesos y dólares sobre el MISMO conjunto (con precio, CCL de hoy y de compra)', () => {
+    const v = D.valued
+    expect(v.count).toBe(2); expect(v.investedARS).toBeCloseTo(3000); expect(v.investedUSD).toBeCloseTo(2.6)
+    expect(v.valueARS).toBeCloseTo(3300); expect(v.valueUSD).toBeCloseTo(2.2)
+    expect(v.pnlARS).toBeCloseTo(300); expect(v.pctARS).toBeCloseTo(0.1, 6); expect(v.pnlUSD).toBeCloseTo(-0.4); expect(v.pctUSD).toBeCloseTo(-0.4 / 2.6, 6)
+    expect(v.share).toBeCloseTo(3000 / 6500, 6)
+  })
+  it('relación exacta entre ambos rendimientos y el movimiento del dólar', () => {
+    const { valued: v, fx } = D
+    expect(fx.cclBuy).toBeCloseTo(3000 / 2.6, 6); expect(fx.move).toBeCloseTo(1500 / (3000 / 2.6) - 1, 6)
+    expect(1 + v.pctUSD).toBeCloseTo((1 + v.pctARS) * (fx.cclBuy / 1500), 9)
+  })
+  it('mejor y peor posición en cada moneda; sin CCL de hoy no hay dólares pero sí pesos; sin posiciones todo vacío', () => {
+    // en pesos A rinde +20% y B +5%; en dólares A -20% y B -12,5% (compraron con distinto CCL): el orden se invierte
+    expect(D.usd.best.ticker).toBe('B'); expect(D.usd.worst.ticker).toBe('A'); expect(D.ars.best.ticker).toBe('C'); expect(D.ars.worst.ticker).toBe('B')
+    const noCcl = dualTotals(valuePositions(o, (t) => prices[t], null, '2025-01-12'), null)
+    expect(noCcl.valued.count).toBe(0); expect(noCcl.valued.pctUSD).toBeNull(); expect(noCcl.fx.move).toBeNull(); expect(noCcl.invested.ars).toBeCloseTo(6500)
+    expect(dualTotals([], 1500)).toMatchObject({ count: 0, valued: { count: 0, pctARS: null, share: null }, invested: { ars: 0, usd: 0 } })
+  })
+})
